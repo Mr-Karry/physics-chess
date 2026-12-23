@@ -1,196 +1,202 @@
 package dev.whale.physicschess.ui;
 
 import dev.whale.physicschess.core.Side;
+import javafx.scene.paint.Color;
+import org.glavo.m3fx.theme.M3Theme;
+import org.glavo.monetfx.Brightness;
+import org.glavo.monetfx.ColorScheme;
 
-import java.awt.Color;
-import java.awt.Font;
+import java.util.Locale;
 
 /**
- * 语义化设计令牌（Material 3 风格）：完整的浅色 / 深色两套配色，
- * 外加字号与形状常量。所有组件都从这里取色，切主题只需要换 {@link #active}。
+ * 界面配色：全部来自 m3fx / MonetFX 的主题配色方案（seed → tonal palettes）。
+ *
+ * <p>棋盘、棋子、瞄准线这些自绘元素不能走 CSS 的 token，所以在这里按 Android 版的
+ * `ColorScheme.boardColors` 算一份同源色板（{@link #board} / {@link #paintA} / {@link #paintB} …）；
+ * 主题变了由 {@code AppFrame} 重新赋值。</p>
  */
 public final class Tokens {
 
-    public final boolean dark;
+    /** 一枚棋子的三种颜色：盘面、描边、字形。 */
+    public record PiecePaint(Color face, Color rim, Color ink) {
+    }
 
-    // 背景与表面
+    public final boolean dark;
     public final Color background;
     public final Color containerLowest;
     public final Color containerLow;
     public final Color container;
     public final Color containerHigh;
     public final Color containerHighest;
-
-    // 前景
     public final Color onSurface;
     public final Color onSurfaceVariant;
     public final Color outline;
     public final Color outlineVariant;
-
-    // 主色
     public final Color primary;
     public final Color onPrimary;
     public final Color primaryContainer;
     public final Color onPrimaryContainer;
-
-    // 次色
     public final Color secondary;
     public final Color onSecondary;
     public final Color secondaryContainer;
     public final Color onSecondaryContainer;
-
-    // 第三色（暖橙）
     public final Color tertiary;
     public final Color onTertiary;
     public final Color tertiaryContainer;
     public final Color onTertiaryContainer;
-
-    // 错误 / 危险
     public final Color error;
     public final Color onError;
     public final Color errorContainer;
     public final Color onErrorContainer;
-
-    // 反色
     public final Color inverseSurface;
     public final Color inverseOnSurface;
     public final Color inversePrimary;
     public final Color scrim;
 
-    private Tokens(boolean dark) {
-        this.dark = dark;
-        if (!dark) {
-            background = c(0xF5FBF7);
-            containerLowest = c(0xFFFFFF);
-            containerLow = c(0xEFF5F1);
-            container = c(0xE9EFEA);
-            containerHigh = c(0xE3E9E5);
-            containerHighest = c(0xDEE4DF);
-            onSurface = c(0x171D1B);
-            onSurfaceVariant = c(0x3F4945);
-            outline = c(0x6F7974);
-            outlineVariant = c(0xBEC9C3);
-            primary = c(0x24695B);
-            onPrimary = c(0xFFFFFF);
-            primaryContainer = c(0xA9F2DD);
-            onPrimaryContainer = c(0x00201A);
-            secondary = c(0x4B635B);
-            onSecondary = c(0xFFFFFF);
-            secondaryContainer = c(0xCEE9DF);
-            onSecondaryContainer = c(0x092018);
-            tertiary = c(0xA9542E);
-            onTertiary = c(0xFFFFFF);
-            tertiaryContainer = c(0xFFDBC9);
-            onTertiaryContainer = c(0x351000);
-            error = c(0xBA1A1A);
-            onError = c(0xFFFFFF);
-            errorContainer = c(0xFFDAD6);
-            onErrorContainer = c(0x410002);
-            inverseSurface = c(0x2C322F);
-            inverseOnSurface = c(0xEDF2EE);
-            inversePrimary = c(0x8CD5C0);
-        } else {
-            background = c(0x0E1513);
-            containerLowest = c(0x090F0E);
-            containerLow = c(0x171D1B);
-            container = c(0x1B211F);
-            containerHigh = c(0x252B28);
-            containerHighest = c(0x303633);
-            onSurface = c(0xDEE4E0);
-            onSurfaceVariant = c(0xBFC9C3);
-            outline = c(0x89938E);
-            outlineVariant = c(0x3F4945);
-            primary = c(0x8BD5C0);
-            onPrimary = c(0x00382E);
-            primaryContainer = c(0x0A5145);
-            onPrimaryContainer = c(0xA9F2DD);
-            secondary = c(0xB2CCC2);
-            onSecondary = c(0x1D352E);
-            secondaryContainer = c(0x344C44);
-            onSecondaryContainer = c(0xCEE9DF);
-            tertiary = c(0xFFB692);
-            onTertiary = c(0x5A1F00);
-            tertiaryContainer = c(0x7D3410);
-            onTertiaryContainer = c(0xFFDBC9);
-            error = c(0xFFB4AB);
-            onError = c(0x690005);
-            errorContainer = c(0x93000A);
-            onErrorContainer = c(0xFFDAD6);
-            inverseSurface = c(0xDEE4E0);
-            inverseOnSurface = c(0x2B3230);
-            inversePrimary = c(0x24695B);
-        }
-        scrim = c(0x000000);
+    // ------------------------------------------------------ 棋盘色板（对齐 Android ColorScheme.boardColors）
+
+    /** 棋盘底色：浅色 surfaceContainerLow，深色 surfaceContainerHighest。 */
+    public final Color board;
+    public final Color boardEdge;
+    public final Color grid;
+    public final Color wall;
+    public final Color aim;
+    public final Color aimSoft;
+
+    public final PiecePaint paintA;
+    public final PiecePaint paintB;
+
+    /** 当前生效的色板。 */
+    public static volatile Tokens active = fromTheme(M3Theme.defaultTheme());
+
+    private Tokens(ColorScheme cs) {
+        this.dark = cs.getBrightness() == Brightness.DARK;
+        this.background = cs.getSurface();
+        this.containerLowest = cs.getSurfaceContainerLowest();
+        this.containerLow = cs.getSurfaceContainerLow();
+        this.container = cs.getSurfaceContainer();
+        this.containerHigh = cs.getSurfaceContainerHigh();
+        this.containerHighest = cs.getSurfaceContainerHighest();
+        this.onSurface = cs.getOnSurface();
+        this.onSurfaceVariant = cs.getOnSurfaceVariant();
+        this.outline = cs.getOutline();
+        this.outlineVariant = cs.getOutlineVariant();
+        this.primary = cs.getPrimary();
+        this.onPrimary = cs.getOnPrimary();
+        this.primaryContainer = cs.getPrimaryContainer();
+        this.onPrimaryContainer = cs.getOnPrimaryContainer();
+        this.secondary = cs.getSecondary();
+        this.onSecondary = cs.getOnSecondary();
+        this.secondaryContainer = cs.getSecondaryContainer();
+        this.onSecondaryContainer = cs.getOnSecondaryContainer();
+        this.tertiary = cs.getTertiary();
+        this.onTertiary = cs.getOnTertiary();
+        this.tertiaryContainer = cs.getTertiaryContainer();
+        this.onTertiaryContainer = cs.getOnTertiaryContainer();
+        this.error = cs.getError();
+        this.onError = cs.getOnError();
+        this.errorContainer = cs.getErrorContainer();
+        this.onErrorContainer = cs.getOnErrorContainer();
+        this.inverseSurface = cs.getInverseSurface();
+        this.inverseOnSurface = cs.getInverseOnSurface();
+        this.inversePrimary = cs.getInversePrimary();
+        this.scrim = cs.getScrim();
+
+        // ---- 棋盘
+        this.board = dark ? containerHighest : containerLow;
+        this.boardEdge = outlineVariant;
+        this.grid = alpha(outlineVariant, dark ? 0.38 : 0.55);
+        this.wall = alpha(error, 0.5);
+        this.aim = secondary;
+        this.aimSoft = secondaryContainer;
+
+        Color faceA = dark ? mix(primary, board, 0.34) : primary;
+        Color faceB = dark ? mix(tertiary, board, 0.34) : tertiary;
+        this.paintA = new PiecePaint(faceA, rimOf(faceA), inkOn(faceA));
+        this.paintB = new PiecePaint(faceB, rimOf(faceB), inkOn(faceB));
     }
 
-    private static Color c(int rgb) {
-        return new Color(rgb);
+    public static Tokens fromTheme(M3Theme theme) {
+        return new Tokens(theme.colorScheme());
     }
 
-    public static final Tokens LIGHT = new Tokens(false);
-    public static final Tokens DARK = new Tokens(true);
-
-    /** 当前主题。组件在 paint 时现取，所以切换主题只要改这里再 repaint 整棵树。 */
-    public static volatile Tokens active = LIGHT;
-
-    public static boolean isDark() {
-        return active.dark;
+    public static Tokens fromScheme(ColorScheme cs) {
+        return new Tokens(cs);
     }
 
-    // ------------------------------------------------------------ 棋子配色
+    // ------------------------------------------------------------ 棋子用色
+
+    /** 物理上的下方（先手方）用 A 色（primary 系），上方用 B 色（tertiary 系）。 */
+    public PiecePaint paint(Side side) {
+        return side == Side.BOTTOM ? paintA : paintB;
+    }
 
     public Color pieceFace(Side side) {
-        return side == Side.BOTTOM ? primary : tertiary;
+        return paint(side).face();
     }
 
     public Color pieceInk(Side side) {
-        return side == Side.BOTTOM ? onPrimary : onTertiary;
+        return paint(side).ink();
     }
 
     public Color pieceRim(Side side) {
-        return mix(pieceFace(side), Color.BLACK, dark ? 0.30 : 0.28);
+        return paint(side).rim();
+    }
+
+    /** 阵营各自的卡片底色 / 前景色（对局计分卡、回合条）。 */
+    public Color sideContainer(Side side) {
+        return side == Side.BOTTOM ? primaryContainer : tertiaryContainer;
+    }
+
+    public Color onSideContainer(Side side) {
+        return side == Side.BOTTOM ? onPrimaryContainer : onTertiaryContainer;
+    }
+
+    /** 某阵营棋子的强调色（未随先手互换的原始色）。 */
+    public Color sideAccent(Side side) {
+        return paint(side).face();
+    }
+
+    private Color rimOf(Color face) {
+        return dark ? mix(face, Color.WHITE, 0.16) : mix(face, Color.BLACK, 0.28);
+    }
+
+    /** 按对比度选深色 / 米白字形（与 Android inkOn 相同的两个候选色）。 */
+    private static Color inkOn(Color face) {
+        double lum = luminance(face);
+        double againstWhite = 1.05 / (lum + 0.05);
+        double againstInk = (lum + 0.05) / 0.05;
+        return againstInk > againstWhite ? Color.web("#191A13") : Color.web("#FDFBF5");
+    }
+
+    /** 相对亮度（sRGB 线性化，WCAG 公式）。 */
+    public static double luminance(Color c) {
+        return 0.2126 * lin(c.getRed()) + 0.7152 * lin(c.getGreen()) + 0.0722 * lin(c.getBlue());
+    }
+
+    private static double lin(double v) {
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
     }
 
     // ------------------------------------------------------------ 颜色工具
 
     public static Color alpha(Color c, double a) {
-        int aa = (int) Math.round(Math.max(0, Math.min(1, a)) * 255);
+        double aa = Math.max(0, Math.min(1, c.getOpacity() * a));
         return new Color(c.getRed(), c.getGreen(), c.getBlue(), aa);
     }
 
     public static Color mix(Color a, Color b, double t) {
         double k = Math.max(0, Math.min(1, t));
         return new Color(
-                (int) Math.round(a.getRed() + (b.getRed() - a.getRed()) * k),
-                (int) Math.round(a.getGreen() + (b.getGreen() - a.getGreen()) * k),
-                (int) Math.round(a.getBlue() + (b.getBlue() - a.getBlue()) * k),
-                (int) Math.round(a.getAlpha() + (b.getAlpha() - a.getAlpha()) * k));
+                a.getRed() + (b.getRed() - a.getRed()) * k,
+                a.getGreen() + (b.getGreen() - a.getGreen()) * k,
+                a.getBlue() + (b.getBlue() - a.getBlue()) * k,
+                a.getOpacity() + (b.getOpacity() - a.getOpacity()) * k);
     }
 
-    // ------------------------------------------------------------ 字体
-
-    public static final String FONT = Font.SANS_SERIF;
-
-    public static Font font(float px, int weight) {
-        int style = weight >= 600 ? Font.BOLD : Font.PLAIN;
-        return new Font(FONT, style, 1).deriveFont(px);
-    }
-
-    /** 等宽数字，计分板用。 */
-    public static Font mono(float px, int weight) {
-        int style = weight >= 600 ? Font.BOLD : Font.PLAIN;
-        return new Font(Font.MONOSPACED, style, 1).deriveFont(px);
-    }
-
-    public static Font regular(float px) {
-        return font(px, 400);
-    }
-
-    public static Font medium(float px) {
-        return font(px, 500);
-    }
-
-    public static Font bold(float px) {
-        return font(px, 700);
+    /** 给 JavaFX CSS 内联样式用的 rgba() 字符串。 */
+    public static String web(Color c) {
+        return String.format(Locale.ROOT, "rgba(%.0f,%.0f,%.0f,%.3f)",
+                c.getRed() * 255, c.getGreen() * 255, c.getBlue() * 255, c.getOpacity());
     }
 }

@@ -299,6 +299,9 @@ public final class I18n {
         m.put("请先填房主的 IP 地址", "Enter the host's IP address first");
         m.put("确认两台设备在同一个网络、且房主已开房间", "Make sure both devices are on the same network and the host has created a room");
         m.put("暂停对局", "Pause");
+        m.put("同一 Wi-Fi，两台设备各执一方", "Same Wi-Fi, one side each");
+        m.put("配色随主题变化 · Material 3 Expressive", "Colors follow the theme · Material 3 Expressive");
+        m.put("对方不是弹棋的房主", "That device is not a Physics Chess host");
         return Collections.unmodifiableMap(m);
     }
 }

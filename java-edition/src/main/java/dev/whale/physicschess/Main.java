@@ -1,7 +1,6 @@
 package dev.whale.physicschess;
 
-import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
+import javafx.application.Application;
 
 /** 入口：Physics Chess · Java 桌面版（Windows / macOS / Linux）。 */
 public final class Main {
@@ -11,14 +10,6 @@ public final class Main {
 
     public static void main(String[] args) {
         System.setProperty("file.encoding", "UTF-8");
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception ignored) {
-            // 用默认外观也能跑，界面都是自绘的
-        }
-        SwingUtilities.invokeLater(() -> {
-            AppFrame frame = new AppFrame();
-            frame.boot();
-        });
+        Application.launch(AppFrame.class, args);
     }
 }

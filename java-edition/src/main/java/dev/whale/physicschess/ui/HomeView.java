@@ -4,384 +4,825 @@ import dev.whale.physicschess.AppFrame;
 import dev.whale.physicschess.Prefs;
 import dev.whale.physicschess.core.Difficulty;
 import dev.whale.physicschess.core.GameMode;
+import dev.whale.physicschess.core.Side;
 import dev.whale.physicschess.core.WinCondition;
 import dev.whale.physicschess.i18n.I18n;
+import dev.whale.physicschess.net.LanDiscovery.LanAdvertiser;
+import dev.whale.physicschess.net.LanDiscovery.LanFinder;
+import dev.whale.physicschess.net.LanDiscovery.LanRoom;
+import dev.whale.physicschess.net.LanListener;
+import dev.whale.physicschess.net.LanMeta;
+import dev.whale.physicschess.net.LanSession;
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Cursor;
+import javafx.scene.Node;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextFormatter;
+import javafx.scene.layout.Background;
+import javafx.scene.layout.BackgroundFill;
+import javafx.scene.layout.CornerRadii;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.RadialGradient;
+import javafx.scene.paint.Stop;
+import javafx.scene.shape.Circle;
+import javafx.scene.shape.StrokeType;
+import javafx.scene.text.Font;
+import javafx.scene.text.FontWeight;
+import org.glavo.m3fx.controls.M3Button;
+import org.glavo.m3fx.controls.M3ButtonSize;
+import org.glavo.m3fx.controls.M3ButtonVariant;
+import org.glavo.m3fx.controls.M3TextField;
 
-import javax.swing.ButtonGroup;
-import javax.swing.JPanel;
-import java.awt.BasicStroke;
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.Font;
-import java.awt.FontMetrics;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.event.ActionListener;
-import java.awt.geom.RoundRectangle2D;
-import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
- * 首页：品牌区 + 三张模式卡 + 选项面板（强度 / 胜利条件 / 先后手）+ 开始按钮。
- * 文字与静态图形在 paintComponent 里自绘，可交互的按钮 / 单选片是真正的 Swing 组件。
+ * 首页（JavaFX）——照 Android 的 HomeScreen 适配：窄列最大 560px 居中。
+ * 标题 + 语言圆钮 + 棋子色环 / 三张模式卡（人机、双人、局域网）/ 分段选项 /
+ * 局域网面板（UDP 自动发现 + IP 直连兜底，全部在同屏内完成）/ 底部固定的「开始对局」。
  */
-public class HomeView extends JPanel {
+public final class HomeView extends StackPane {
 
-    private static final BufferedImage SCRATCH = new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB);
+    private static final double MAX_WIDTH = 560;
+    private static final int NICK_MAX = 10;
 
     private final AppFrame app;
     private final Prefs prefs;
 
-    private final ModeCard[] cards = new ModeCard[GameMode.values().length];
-    private final M3Button themeBtn;
-    private final M3Button langBtn;
-    private final M3Button startBtn;
-    private final M3Chip[] diffChips = new M3Chip[Difficulty.values().length];
-    private final M3Chip[] winChips = new M3Chip[WinCondition.values().length];
-    private final M3Chip[] firstChips = new M3Chip[2];
-    private final ButtonGroup diffGroup = new ButtonGroup();
-    private final ButtonGroup winGroup = new ButtonGroup();
-    private final ButtonGroup firstGroup = new ButtonGroup();
+    private final VBox options = new VBox();
+    private final Label descLabel;
+    private final List<Card> cards = new ArrayList<>();
+    private final VBox bottom = new VBox();
+    private LanPanel lanPanel;
+    private boolean lanPanelBuilt;
+    private boolean disposed;
 
-    // 布局结果（doLayout 计算，paint 使用）
-    private int x0, cw;
-    private int topY = 16, topH = 40;
-    private int heroY;
-    private int descY;
-    private List<String> descLines = List.of();
-    private int cardsY, cardW, cardH = 108;
-    private int optY, optH;
-    private int startY, startH = 52;
-    private int footerY;
+    // ------------------------------------------------------------ 模式卡状态
+
+    private static final class Card {
+        GameMode mode;
+        String title;
+        String subtitle;
+        String glyph;
+        Side colour;
+        HBox node;
+        StackPane badge;
+        Label titleLabel;
+        Label subLabel;
+        Circle trailing;
+    }
 
     public HomeView(AppFrame app, Prefs prefs) {
-        super(null);
         this.app = app;
         this.prefs = prefs;
-        setOpaque(true);
-        setOpaque(false);
-        setBackground(Tokens.active.background);
-
-        String themeName = switch (prefs.theme) {
-            case "light" -> I18n.t("浅色");
-            case "dark" -> I18n.t("深色");
-            default -> I18n.t("跟随系统");
-        };
-        themeBtn = new M3Button(I18n.t("外观") + " · " + themeName, M3Button.Kind.OUTLINED, Icons.CONTRAST).compact();
-        themeBtn.setToolTipText(I18n.t("切换外观（跟随系统 / 浅色 / 深色）"));
-        themeBtn.addActionListener(e -> app.cycleTheme());
-        langBtn = new M3Button(I18n.lang().nativeName(), M3Button.Kind.OUTLINED, Icons.GLOBE).compact();
-        langBtn.setToolTipText(I18n.t("语言"));
-        langBtn.addActionListener(e -> app.toggleLanguage());
-        add(themeBtn);
-        add(langBtn);
-
-        // 模式卡
-        GameMode[] modes = GameMode.values();
-        ButtonGroup modeGroup = new ButtonGroup();
-        for (int i = 0; i < modes.length; i++) {
-            GameMode m = modes[i];
-            String sub = switch (m) {
-                case VS_ANDROID -> I18n.t("AI 会挑最强的子去撞你的王");
-                case VS_HUMAN -> I18n.t("同一台电脑轮流甩子");
-                case LAN -> I18n.t("同一网络，两台设备各执一方");
-            };
-            ModeCard c = new ModeCard(I18n.t(m.label()), sub, Icons.mode(m));
-            c.setSelected(prefs.mode == m);
-            c.addActionListener(e -> {
-                prefs.mode = m;
-                app.savePrefs();
-                syncChips();
-                repaint();
-                revalidate();
-            });
-            cards[i] = c;
-            modeGroup.add(c);
-            add(c);
-        }
-
-        // 强度
-        for (int i = 0; i < Difficulty.values().length; i++) {
-            Difficulty d = Difficulty.values()[i];
-            M3Chip chip = new M3Chip(I18n.t(d.label()));
-            chip.setSelected(prefs.difficulty == d);
-            chip.addActionListener(e -> {
-                prefs.difficulty = d;
-                app.savePrefs();
-            });
-            diffChips[i] = chip;
-            diffGroup.add(chip);
-            add(chip);
-        }
-        // 胜利条件
-        for (int i = 0; i < WinCondition.values().length; i++) {
-            WinCondition w = WinCondition.values()[i];
-            M3Chip chip = new M3Chip(I18n.t(w.label()));
-            chip.setSelected(prefs.win == w);
-            chip.addActionListener(e -> {
-                prefs.win = w;
-                app.savePrefs();
-            });
-            winChips[i] = chip;
-            winGroup.add(chip);
-            add(chip);
-        }
-        // 先后手
-        for (int i = 0; i < 2; i++) {
-            final boolean bottomFirst = i == 0;
-            M3Chip chip = new M3Chip(" ");
-            chip.setSelected(prefs.bottomMovesFirst == bottomFirst);
-            chip.addActionListener(e -> {
-                prefs.bottomMovesFirst = bottomFirst;
-                app.savePrefs();
-            });
-            firstChips[i] = chip;
-            firstGroup.add(chip);
-            add(chip);
-        }
-        syncChips();
-
-        startBtn = new M3Button(I18n.t("开始对局"), M3Button.Kind.FILLED, Icons.ARROW_RIGHT).tall();
-        startBtn.addActionListener(e -> {
-            if (prefs.mode == GameMode.LAN) {
-                app.showLan();
-            } else {
-                app.startNewMatch();
-            }
-        });
-        add(startBtn);
-    }
-
-    /** 模式变化或重建后，把三组 chips 的文字与选中态对齐到 prefs。 */
-    private void syncChips() {
-        GameMode m = prefs.mode;
-        boolean ai = m == GameMode.VS_ANDROID;
-        firstChips[0].setText(I18n.t(ai ? "我方先出" : "下方先出"));
-        firstChips[1].setText(I18n.t(ai ? "对方先出" : "上方先出"));
-        // 本地双人没有「我方」，默认按下方先手
-        firstChips[0].setSelected(prefs.bottomMovesFirst);
-        firstChips[1].setSelected(!prefs.bottomMovesFirst);
-        for (int i = 0; i < Difficulty.values().length; i++) {
-            diffChips[i].setVisible(ai);
-        }
-    }
-
-    private static int textHeight(String text, Font font, int width) {
-        Graphics2D g = (Graphics2D) SCRATCH.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        int n = Wrap.lines(g, text, font, width).size();
-        g.dispose();
-        return n * 22;
-    }
-
-    /** 选项面板里每一块（标题 + 一行 chips）的内部布局。 */
-    private static final class Block {
-        String caption;
-        M3Chip[] chips;
-        int y;
-    }
-
-    private Block[] blocks() {
-        GameMode m = prefs.mode;
-        if (m == GameMode.VS_ANDROID) {
-            Block a = new Block();
-            a.caption = I18n.t("AI 强度");
-            a.chips = diffChips;
-            Block b = new Block();
-            b.caption = I18n.t("胜利条件");
-            b.chips = winChips;
-            Block c = new Block();
-            c.caption = I18n.t("棋子颜色 · 决定先后手");
-            c.chips = firstChips;
-            return new Block[]{a, b, c};
-        }
-        if (m == GameMode.VS_HUMAN) {
-            Block b = new Block();
-            b.caption = I18n.t("胜利条件");
-            b.chips = winChips;
-            Block c = new Block();
-            c.caption = I18n.t("棋子颜色 · 决定先后手");
-            c.chips = firstChips;
-            return new Block[]{b, c};
-        }
-        return new Block[0];
-    }
-
-    private int innerX() {
-        return x0 + 24;
-    }
-
-    private int innerW() {
-        return cw - 48;
-    }
-
-    @Override
-    public void doLayout() {
-        int W = getWidth();
-        int H = getHeight();
-        cw = Math.min(980, Math.max(600, W - 48));
-        x0 = (W - cw) / 2;
-
-        // 顶栏右侧两个按钮
-        Dimension tsz = themeBtn.getPreferredSize();
-        Dimension lsz = langBtn.getPreferredSize();
-        int topRight = x0 + cw;
-        langBtn.setBounds(topRight - lsz.width, topY + (topH - lsz.height) / 2, lsz.width, lsz.height);
-        themeBtn.setBounds(langBtn.getX() - 10 - tsz.width, topY + (topH - tsz.height) / 2, tsz.width, tsz.height);
-
-        int y = topY + topH + 14;
-        heroY = y;
-        y += 68 + 8;
-
-        // 说明段落
-        descLines = Wrap.lines(scratch(), I18n.t("按住自己的棋子朝目标方向拖，松手把它甩出去：撞开挡路的子，把对方的王挤出棋盘。\n棋子互相碰撞不会碎，整个滑出棋盘才算出局。"), Tokens.regular(14.5f), cw);
-        descY = y;
-        y += descLines.size() * 22 + 16;
-
-        // 模式卡
-        cardsY = y;
-        int gap = 12;
-        cardW = (cw - gap * 2) / 3;
-        for (int i = 0; i < cards.length; i++) {
-            cards[i].setBounds(x0 + i * (cardW + gap), cardsY, cardW, cardH);
-        }
-        y = cardsY + cardH + 16;
-
-        // 选项面板
-        optY = y;
-        int ix = innerX();
-        int iw = innerW();
-        int cy = optY + 22;
-        Block[] bs = blocks();
-        for (Block b : bs) {
-            b.y = cy;
-            cy += 24; // 标题行
-            int cx = ix;
-            for (M3Chip chip : b.chips) {
-                Dimension s = chip.getPreferredSize();
-                chip.setBounds(cx, cy, s.width, s.height);
-                cx += s.width + 10;
-            }
-            cy += 38 + 14;
-        }
-        if (prefs.mode == GameMode.LAN) {
-            List<String> hint = Wrap.lines(scratch(), I18n.t("同一 Wi-Fi 下联机"), Tokens.bold(15f), iw);
-            cy += hint.size() * 22 + 6;
-            List<String> hint2 = Wrap.lines(scratch(), I18n.t("点「创建房间」后，同一网络里的设备会自动看到它；找不到就展开「以 IP 直连」。"), Tokens.regular(13.5f), iw);
-            cy += hint2.size() * 21 + 6;
-        }
-        startY = cy;
-        startBtn.setBounds(ix, startY, iw, startH);
-        cy = startY + startH;
-        optH = cy + 22 - optY;
-        footerY = optY + optH + 18;
-
-        // 隐藏的 chips 挪到屏幕外，免得抢到键盘焦点
-        for (M3Chip c : diffChips) {
-            if (!c.isVisible()) {
-                c.setBounds(-1000, -1000, 1, 1);
-            }
-        }
-    }
-
-    private static Graphics2D scratch() {
-        return (Graphics2D) SCRATCH.createGraphics();
-    }
-
-    @Override
-    protected void paintComponent(Graphics gg) {
-        Graphics2D g = (Graphics2D) gg.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         Tokens t = Tokens.active;
-        g.setColor(t.background);
-        g.fillRect(0, 0, getWidth(), getHeight());
+        setStyle("-fx-background-color: " + Tokens.web(t.background) + ";");
 
-        // ---- 顶栏：品牌
-        int brandIcon = 30;
-        Icons.appIcon(brandIcon); // 确保图标资源已生成（静态缓存）
-        drawBrandBadge(g, t, x0, topY + (topH - brandIcon) / 2, brandIcon);
-        g.setFont(Tokens.bold(18));
-        g.setColor(t.onSurface);
-        FontMetrics bfm = g.getFontMetrics();
-        g.drawString(I18n.t("弹棋"), x0 + brandIcon + 10, topY + (topH + bfm.getAscent() - bfm.getDescent()) / 2);
+        // ---------- 可滚动的上半部分
+        VBox body = new VBox();
+        body.setPadding(new Insets(20, 20, 8, 20));
+        body.setFillWidth(true);
 
-        // ---- Hero
-        int hi = 68;
-        RoundRectangle2D badge = new RoundRectangle2D.Double(x0, heroY, hi, hi, 22, 22);
-        g.setColor(t.primary);
-        g.fill(badge);
-        Icons.CROWN.draw(g, x0 + hi / 2.0, heroY + hi / 2.0, 36, t.onPrimary);
-        g.setFont(Tokens.bold(38));
-        g.setColor(t.onSurface);
-        FontMetrics hfm = g.getFontMetrics();
-        g.drawString(I18n.t("弹棋"), x0 + hi + 18, heroY + hfm.getAscent() + 2);
-        g.setFont(Tokens.medium(15));
-        g.setColor(t.onSurfaceVariant);
-        g.drawString(I18n.t("Physics Chess"), x0 + hi + 18, heroY + hi - 8);
+        // ---------- 页眉
+        Label brand = Ui.label("弹棋", 45, FontWeight.BOLD, t.onSurface);
+        Label brandEn = Ui.label("Physics Chess", 16, FontWeight.MEDIUM, t.onSurfaceVariant);
+        VBox brandBox = new VBox(0, brand, brandEn);
+        brandBox.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(brandBox, Priority.ALWAYS);
 
-        // ---- 说明
-        g.setFont(Tokens.regular(14.5f));
-        g.setColor(t.onSurfaceVariant);
-        int ly = descY;
-        for (String line : descLines) {
-            g.drawString(line, x0, ly + 16);
-            ly += 22;
+        M3Button langBtn = new M3Button(I18n.lang() == I18n.Lang.EN ? "EN" : "中", M3ButtonVariant.TONAL);
+        langBtn.setSize(M3ButtonSize.SMALL);
+        langBtn.setContainerHeight(38);
+        langBtn.setContainerShape(19);
+        langBtn.setHorizontalPadding(14);
+        langBtn.setMinWidth(48);
+        langBtn.setOnAction(e -> app.toggleLanguage());
+
+        Circle haloOuter = new Circle(46, t.sideContainer(Side.BOTTOM));
+        Circle haloInner = new Circle(31);
+        haloInner.setFill(new RadialGradient(0, 0, 0.5, 0.5, 0.5, true, CycleMethod.NO_CYCLE,
+                new Stop(0, Color.color(1, 1, 1, 0.55)), new Stop(1, t.sideContainer(Side.BOTTOM))));
+        haloInner.setStroke(Tokens.alpha(t.sideAccent(Side.BOTTOM), 0.45));
+        haloInner.setStrokeWidth(3);
+        haloInner.setStrokeType(StrokeType.INSIDE);
+        Label haloText = new Label("♛");
+        haloText.setFont(Font.font(null, FontWeight.NORMAL, 30));
+        haloText.setTextFill(t.onSideContainer(Side.BOTTOM));
+        StackPane halo = new StackPane(haloOuter, haloInner, haloText);
+        halo.setMinSize(94, 94);
+        halo.setMaxSize(94, 94);
+
+        HBox header = new HBox(10, brandBox, langBtn, halo);
+        header.setAlignment(Pos.CENTER_LEFT);
+
+        // ---------- 通用说明（联机模式下收起）
+        descLabel = Ui.wrap(Ui.label(I18n.t("按住自己的棋子朝目标方向拖，松手把它甩出去：撞开挡路的子，把对方的王挤出棋盘。\n棋子互相碰撞不会碎，整个滑出棋盘才算出局。"),
+                13.5, FontWeight.NORMAL, t.onSurfaceVariant));
+        descLabel.setMaxWidth(Double.MAX_VALUE);
+        VBox.setMargin(descLabel, new Insets(14, 0, 16, 0));
+
+        // ---------- 三张模式卡
+        VBox modeCards = new VBox(10);
+        Card ai = newCard(GameMode.VS_ANDROID, "人机对战", "AI 会挑最强的子去撞你的王", "♚", Side.BOTTOM);
+        Card human = newCard(GameMode.VS_HUMAN, "双人对战", "同一台电脑轮流甩子", "♞", Side.TOP);
+        Card lan = newCard(GameMode.LAN, "局域网对战", "同一 Wi-Fi，两台设备各执一方", "♜", Side.BOTTOM);
+        for (Card c : List.of(ai, human, lan)) {
+            cards.add(c);
+            modeCards.getChildren().add(c.node);
         }
 
-        // ---- 选项面板底
-        RoundRectangle2D oc = new RoundRectangle2D.Double(x0, optY, cw, optH, 30, 30);
-        g.setColor(t.containerLow);
-        g.fill(oc);
-        g.setStroke(new BasicStroke(1f));
-        g.setColor(Tokens.alpha(t.outlineVariant, 0.7));
-        g.draw(new RoundRectangle2D.Double(x0 + 0.5, optY + 0.5, cw - 1, optH - 1, 30, 30));
+        options.setFillWidth(true);
+        VBox.setMargin(options, new Insets(16, 0, 0, 0));
 
-        // 面板内标题
-        g.setFont(Tokens.bold(13.5f));
-        g.setColor(t.onSurfaceVariant);
-        int ix = innerX();
-        for (Block b : blocks()) {
-            g.drawString(b.caption, ix, b.y + 15);
-        }
-        // LAN 模式的提示
+        body.getChildren().addAll(header, descLabel, modeCards, options);
+
+        // ---------- 滚动容器
+        ScrollPane scroll = new ScrollPane(body);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setPannable(false);
+        scroll.setFocusTraversable(false);
+        String css = ".home-scroll, .home-scroll > .viewport, .home-scroll > .corner { -fx-background-color: transparent; }"
+                + ".home-scroll { -fx-background: transparent; -fx-padding: 0; -fx-border-color: transparent; }";
+        scroll.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(css.getBytes(StandardCharsets.UTF_8)));
+        scroll.getStyleClass().add("home-scroll");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        scroll.setMinHeight(120);
+
+        // ---------- 固定底栏
+        bottom.setPadding(new Insets(6, 20, 12, 20));
+        bottom.setAlignment(Pos.CENTER);
+        bottom.setFillWidth(true);
+
+        VBox column = new VBox(scroll, bottom);
+        column.setMaxWidth(MAX_WIDTH);
+        column.setPrefWidth(MAX_WIDTH);
+        column.setFillWidth(true);
+        getChildren().add(column);
+
+        refreshSelection();
+        rebuildOptions();
+        rebuildBottom();
+
         if (prefs.mode == GameMode.LAN) {
-            int cy = optY + 22 + 24 + 38 + 14;
-            g.setFont(Tokens.bold(15f));
-            g.setColor(t.onSurface);
-            List<String> hint = Wrap.lines(g, I18n.t("同一 Wi-Fi 下联机"), Tokens.bold(15f), innerW());
-            for (String line : hint) {
-                g.drawString(line, ix, cy + 16);
-                cy += 22;
-            }
-            cy += 6;
-            g.setFont(Tokens.regular(13.5f));
-            g.setColor(t.onSurfaceVariant);
-            List<String> hint2 = Wrap.lines(g, I18n.t("点「创建房间」后，同一网络里的设备会自动看到它；找不到就展开「以 IP 直连」。"), Tokens.regular(13.5f), innerW());
-            for (String line : hint2) {
-                g.drawString(line, ix, cy + 15);
-                cy += 21;
-            }
+            enterLan();
         }
-
-        // 页脚
-        g.setFont(Tokens.regular(12.5f));
-        g.setColor(Tokens.alpha(t.onSurfaceVariant, 0.85));
-        String foot = I18n.t("配色固定 · 与手机版同一套规则与物理");
-        int fw = g.getFontMetrics().stringWidth(foot);
-        g.drawString(foot, x0 + (cw - fw) / 2, footerY + 13);
-        g.dispose();
     }
 
-    /** 把应用图标（圆角方形渐变徽章）画在指定位置。 */
-    static void drawBrandBadge(Graphics2D g, Tokens t, double x, double y, int size) {
-        java.awt.image.BufferedImage img = Icons.appIcon(64);
-        RoundRectangle2D clip = new RoundRectangle2D.Double(x, y, size, size, size * 0.28, size * 0.28);
-        java.awt.Shape old = g.getClip();
-        g.clip(clip);
-        g.drawImage(img, (int) Math.round(x), (int) Math.round(y), size, size, null);
-        g.setClip(old);
+    // ------------------------------------------------------------ 公共生命周期
+
+    /** 离开首页（进对局 / 换语言重建）时收尾：停 UDP 监听，取消等待中的连接。 */
+    public void dispose() {
+        disposed = true;
+        if (lanPanel != null) {
+            lanPanel.dispose();
+        }
+    }
+
+    // ------------------------------------------------------------ 模式卡
+
+    private Card newCard(GameMode mode, String titleZh, String subZh, String glyph, Side accentSide) {
+        Tokens t = Tokens.active;
+        Card c = new Card();
+        c.mode = mode;
+        c.title = titleZh;
+        c.subtitle = subZh;
+        c.glyph = glyph;
+        c.colour = accentSide;
+
+        Label title = Ui.label(I18n.t(titleZh), 19, FontWeight.BOLD, t.onSurface);
+        Label sub = Ui.label(I18n.t(subZh), 12.5, FontWeight.NORMAL, t.onSurfaceVariant);
+        c.titleLabel = title;
+        c.subLabel = sub;
+        VBox texts = new VBox(1, title, sub);
+        texts.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(texts, Priority.ALWAYS);
+
+        c.badge = badge(glyph, t.sideAccent(accentSide), t.onSideContainer(accentSide), 44);
+        c.trailing = new Circle(5, t.sideAccent(accentSide));
+
+        HBox box = new HBox(16, c.badge, texts, c.trailing);
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.setPadding(new Insets(15, 18, 15, 18));
+        box.setMinHeight(78);
+        box.setCursor(Cursor.HAND);
+        box.setOnMouseClicked(e -> selectMode(mode));
+        c.node = box;
+        return c;
+    }
+
+    private static StackPane badge(String glyph, Color accent, Color onColor, double size) {
+        Circle circle = new Circle(size / 2);
+        circle.setFill(new RadialGradient(0, 0, 0.5, 0.5, 0.5, true, CycleMethod.NO_CYCLE,
+                new Stop(0, Color.color(1, 1, 1, 0.42)), new Stop(1, accent)));
+        Label l = new Label(glyph);
+        l.setFont(Font.font(null, FontWeight.NORMAL, size * 0.5));
+        l.setTextFill(onColor);
+        StackPane sp = new StackPane(circle, l);
+        sp.setMinSize(size, size);
+        sp.setPrefSize(size, size);
+        sp.setMaxSize(size, size);
+        return sp;
+    }
+
+    private void selectMode(GameMode mode) {
+        if (prefs.mode == mode) {
+            return;
+        }
+        if (prefs.mode == GameMode.LAN) {
+            leaveLan();
+        }
+        prefs.mode = mode;
+        app.savePrefs();
+        refreshSelection();
+        rebuildOptions();
+        rebuildBottom();
+        if (mode == GameMode.LAN) {
+            enterLan();
+        }
+    }
+
+    private void refreshSelection() {
+        Tokens t = Tokens.active;
+        for (Card c : cards) {
+            boolean selected = c.mode == prefs.mode;
+            Color accent = t.sideAccent(c.colour);
+            Color container = t.sideContainer(c.colour);
+            Color onColor = t.onSideContainer(c.colour);
+            Ui.rounded(c.node, selected ? container : t.containerHigh, 22, null, 0);
+            c.titleLabel.setTextFill(selected ? onColor : t.onSurface);
+            c.subLabel.setTextFill(selected ? Tokens.alpha(onColor, 0.75) : t.onSurfaceVariant);
+            c.trailing.setVisible(selected);
+            c.trailing.setManaged(selected);
+            // 选中的卡片给一点「抬起来」的观感
+            c.node.setEffect(selected ? new javafx.scene.effect.DropShadow(12, 0, 4, Tokens.alpha(Color.BLACK, 0.18)) : null);
+            c.badge.setOpacity(selected ? 1 : 0.86);
+        }
+        boolean lan = prefs.mode == GameMode.LAN;
+        descLabel.setVisible(!lan);
+        descLabel.setManaged(!lan);
+        VBox.setMargin(descLabel, new Insets(lan ? 8 : 14, 0, lan ? 0 : 16, 0));
+    }
+
+    // ------------------------------------------------------------ 动态选项区
+
+    private void rebuildOptions() {
+        options.getChildren().clear();
+        Tokens t = Tokens.active;
+        if (prefs.mode == GameMode.VS_ANDROID) {
+            options.getChildren().add(sectionLabel("AI 强度"));
+            options.getChildren().add(segmented(Difficulty.values(), d -> I18n.t(d.label()),
+                    () -> prefs.difficulty, v -> prefs.difficulty = v));
+        }
+        if (prefs.mode == GameMode.LAN) {
+            if (lanPanel == null) {
+                lanPanel = new LanPanel();
+            }
+            VBox.setMargin(lanPanel.node, new Insets(0, 0, 0, 0));
+            options.getChildren().add(lanPanel.node);
+        }
+        options.getChildren().add(sectionLabel("胜利条件"));
+        options.getChildren().add(segmented(WinCondition.values(), w -> I18n.t(w.label()),
+                () -> prefs.win, v -> prefs.win = v));
+        options.getChildren().add(sectionLabel("棋子颜色 · 决定先后手"));
+        options.getChildren().add(colourRow());
+    }
+
+    private Label sectionLabel(String key) {
+        Label l = Ui.label(I18n.t(key), 13, FontWeight.BOLD, Tokens.active.onSurfaceVariant);
+        l.setMaxWidth(Double.MAX_VALUE);
+        VBox.setMargin(l, new Insets(14, 0, 6, 0));
+        return l;
+    }
+
+    private <T> HBox segmented(T[] values, Function<T, String> labelOf, Supplier<T> getter, Consumer<T> setter) {
+        HBox row = new HBox(8);
+        List<M3Button> btns = new ArrayList<>();
+        for (T v : values) {
+            M3Button b = new M3Button(labelOf.apply(v), M3ButtonVariant.OUTLINED);
+            b.setMaxWidth(Double.MAX_VALUE);
+            b.setMinWidth(72);
+            b.setPrefHeight(42);
+            b.setMinHeight(42);
+            b.setContainerHeight(42);
+            b.setHorizontalPadding(10);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            b.setOnAction(e -> {
+                setter.accept(v);
+                app.savePrefs();
+                syncSegmented(btns, values, getter);
+            });
+            btns.add(b);
+            row.getChildren().add(b);
+        }
+        syncSegmented(btns, values, getter);
+        return row;
+    }
+
+    private <T> void syncSegmented(List<M3Button> btns, T[] values, Supplier<T> getter) {
+        T cur = getter.get();
+        for (int i = 0; i < values.length && i < btns.size(); i++) {
+            btns.get(i).setVariant(values[i] == cur ? M3ButtonVariant.TONAL : M3ButtonVariant.OUTLINED);
+        }
+    }
+
+    /** 「选颜色 = 选先后手」的两张色卡（照 Android ColorChoiceCard）。 */
+    private HBox colourRow() {
+        HBox row = new HBox(12);
+        row.getChildren().add(colourCard("我方先出", Side.BOTTOM, true));
+        row.getChildren().add(colourCard("对方先出", Side.TOP, false));
+        return row;
+    }
+
+    private Node colourCard(String titleKey, Side side, boolean first) {
+        Tokens t = Tokens.active;
+        if (prefs.mode == GameMode.VS_HUMAN) {
+            titleKey = first ? "下方先出" : "上方先出";
+        }
+        boolean selected = (prefs.bottomMovesFirst == first);
+        Tokens.PiecePaint paint = t.paint(side);
+        Circle disc = new Circle(14, paint.face());
+        disc.setStroke(paint.rim());
+        disc.setStrokeWidth(2);
+        disc.setStrokeType(StrokeType.INSIDE);
+        Label tick = new Label(selected ? "✓" : "");
+        tick.setFont(Font.font(null, FontWeight.BOLD, 12));
+        tick.setTextFill(paint.ink());
+        StackPane discBox = new StackPane(disc, tick);
+        discBox.setMinSize(28, 28);
+        discBox.setMaxSize(28, 28);
+
+        Label title = Ui.label(I18n.t(titleKey), 14, FontWeight.BOLD,
+                selected ? t.onSecondaryContainer : t.onSurfaceVariant);
+        Label sub = Ui.label(I18n.t("执此色"), 11.5, FontWeight.NORMAL,
+                selected ? t.onSecondaryContainer : t.onSurfaceVariant);
+        VBox texts = new VBox(0, title, sub);
+        texts.setAlignment(Pos.CENTER_LEFT);
+        HBox box = new HBox(10, discBox, texts);
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.setPadding(new Insets(10, 14, 10, 14));
+        box.setMinHeight(62);
+        box.setCursor(Cursor.HAND);
+        Ui.rounded(box, selected ? t.secondaryContainer : t.containerHigh, 22, null, 0);
+        HBox.setHgrow(box, Priority.ALWAYS);
+        box.setMaxWidth(Double.MAX_VALUE);
+        box.setOnMouseClicked(e -> {
+            prefs.bottomMovesFirst = first;
+            app.savePrefs();
+            rebuildOptions();
+        });
+        return box;
+    }
+
+    // ------------------------------------------------------------ 固定底栏
+
+    private void rebuildBottom() {
+        bottom.getChildren().clear();
+        Tokens t = Tokens.active;
+        if (prefs.mode == GameMode.LAN) {
+            Label hint = Ui.wrap(Ui.label(I18n.t("自动开局 · 房主执下方，客人执上方"), 11.5, FontWeight.NORMAL, t.onSurfaceVariant));
+            hint.setMaxWidth(Double.MAX_VALUE);
+            hint.setAlignment(Pos.CENTER);
+            bottom.getChildren().add(hint);
+        } else {
+            M3Button start = new M3Button(I18n.t("开始对局"), M3ButtonVariant.FILLED);
+            start.setMaxWidth(Double.MAX_VALUE);
+            start.setPrefHeight(56);
+            start.setMinHeight(56);
+            start.setContainerHeight(56);
+            start.setContainerShape(28);
+            start.setFont(Font.font(null, FontWeight.BOLD, 19));
+            start.setOnAction(e -> app.startNewMatch());
+            bottom.getChildren().add(start);
+        }
+        Label foot = Ui.label(I18n.t("配色随主题变化 · Material 3 Expressive"), 11, FontWeight.NORMAL, t.onSurfaceVariant);
+        foot.setAlignment(Pos.CENTER);
+        foot.setMaxWidth(Double.MAX_VALUE);
+        VBox.setMargin(foot, new Insets(8, 0, 0, 0));
+        bottom.getChildren().add(foot);
+    }
+
+    // ------------------------------------------------------------ 局域网（进入 / 离开）
+
+    private void enterLan() {
+        if (lanPanel != null) {
+            lanPanel.enter();
+        }
+    }
+
+    private void leaveLan() {
+        if (lanPanel != null) {
+            lanPanel.leave();
+        }
+    }
+
+    /**
+     * 首页内嵌的局域网面板：自动发现（UDP 广播）+ 以 IP 直连兜底。
+     * 进入局域网模式时开始搜索；离开时停掉搜索与等待。
+     */
+    private final class LanPanel {
+
+        private final VBox node = new VBox();
+        private final String localIp = LanSession.localIpv4();
+        private LanFinder finder;
+        private final AtomicBoolean hostCancel = new AtomicBoolean(false);
+
+        private final M3TextField nickField;
+        private final M3Button hostBtn;
+        private final M3Button cancelWait;
+        private final Label countLabel;
+        private final VBox roomsBox;
+        private final M3Button refreshBtn;
+        private final M3Button ipToggle;
+        private final M3TextField ipField;
+        private final M3Button joinBtn;
+        private final M3Button cancelConnect;
+        private final Label statusLabel;
+        private VBox ipArea;
+
+        private volatile boolean hosting;
+        private volatile boolean connecting;
+        private boolean showIp;
+        private String status = "";
+        private boolean statusError;
+        private List<LanRoom> rooms = List.of();
+        private LanAdvertiser advertiser;
+        private String myRoomCode;
+
+        LanPanel() {
+            Tokens t = Tokens.active;
+            node.setPadding(new Insets(14, 14, 14, 14));
+            node.setSpacing(4);
+            Ui.rounded(node, t.containerHigh, 22, null, 0);
+
+            Label title = Ui.label(I18n.t("同一 Wi-Fi 下联机"), 16, FontWeight.BOLD, t.onSurface);
+            Label desc = Ui.wrap(Ui.label(I18n.t("房主点「创建房间」，对面在下面的列表里点一下就能加入；找不到再展开「以 IP 直连」。"),
+                    12, FontWeight.NORMAL, t.onSurfaceVariant));
+            desc.setMaxWidth(Double.MAX_VALUE);
+            Label ipLine = Ui.label(I18n.localIpText(localIp), 14, FontWeight.BOLD, t.sideAccent(Side.BOTTOM));
+            ipLine.setMaxWidth(Double.MAX_VALUE);
+
+            nickField = new M3TextField(I18n.t("留空就是「房主 / 客人」"));
+            nickField.setText(prefs.nickname == null ? "" : prefs.nickname);
+            nickField.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().length() <= NICK_MAX ? change : null));
+            nickField.textProperty().addListener((obs, old, val) -> {
+                prefs.nickname = val == null ? "" : val.trim();
+                app.savePrefs();
+            });
+            nickField.setMaxWidth(Double.MAX_VALUE);
+
+            hostBtn = new M3Button(I18n.t("创建房间"), M3ButtonVariant.TONAL);
+            hostBtn.setMaxWidth(Double.MAX_VALUE);
+            hostBtn.setPrefHeight(46);
+            hostBtn.setContainerHeight(46);
+            hostBtn.setContainerShape(23);
+            hostBtn.setOnAction(e -> startHosting());
+
+            cancelWait = new M3Button(I18n.t("取消等待"), M3ButtonVariant.TEXT);
+            cancelWait.setMaxWidth(Double.MAX_VALUE);
+            cancelWait.setOnAction(e -> cancelHostOnly());
+            cancelWait.setVisible(false);
+            cancelWait.setManaged(false);
+
+            // ---- 自动发现
+            Label discTitle = Ui.label(I18n.t("自动发现"), 13, FontWeight.BOLD, t.onSurfaceVariant);
+            Region sp = new Region();
+            HBox.setHgrow(sp, Priority.ALWAYS);
+            countLabel = Ui.label("", 11.5, FontWeight.NORMAL, t.onSurfaceVariant);
+            refreshBtn = new M3Button(I18n.t("刷新"), M3ButtonVariant.TEXT);
+            refreshBtn.setSize(M3ButtonSize.SMALL);
+            refreshBtn.setHorizontalPadding(8);
+            refreshBtn.setOnAction(e -> finder.poke());
+            HBox discRow = new HBox(8, discTitle, sp, countLabel, refreshBtn);
+            discRow.setAlignment(Pos.CENTER_LEFT);
+            discRow.setPadding(new Insets(10, 0, 2, 0));
+
+            roomsBox = new VBox(6);
+            roomsBox.setFillWidth(true);
+
+            // ---- IP 直连
+            ipToggle = new M3Button(I18n.t("以 IP 直连"), M3ButtonVariant.TEXT);
+            ipToggle.setMaxWidth(Double.MAX_VALUE);
+            ipToggle.setOnAction(e -> {
+                showIp = !showIp;
+                ipToggle.setText(I18n.t(showIp ? "隐藏 IP 输入" : "以 IP 直连"));
+                ipArea.setVisible(showIp);
+                ipArea.setManaged(showIp);
+            });
+
+            ipField = new M3TextField(I18n.t("房主地址，例如 192.168.1.12"));
+            ipField.setMaxWidth(Double.MAX_VALUE);
+            ipField.textProperty().addListener((o, a, b) -> syncUi());
+            joinBtn = new M3Button(I18n.t("加入房间"), M3ButtonVariant.FILLED);
+            joinBtn.setMaxWidth(Double.MAX_VALUE);
+            joinBtn.setPrefHeight(46);
+            joinBtn.setContainerHeight(46);
+            joinBtn.setContainerShape(23);
+            joinBtn.setOnAction(e -> joinByIp(ipField.getText() == null ? "" : ipField.getText().trim()));
+
+            cancelConnect = new M3Button(I18n.t("取消连接"), M3ButtonVariant.TEXT);
+            cancelConnect.setMaxWidth(Double.MAX_VALUE);
+            cancelConnect.setOnAction(e -> cancelConnectOnly());
+            cancelConnect.setVisible(false);
+            cancelConnect.setManaged(false);
+
+            ipArea = new VBox(6, ipField, joinBtn, cancelConnect);
+            ipArea.setVisible(false);
+            ipArea.setManaged(false);
+
+            statusLabel = Ui.wrap(Ui.label("", 12, FontWeight.NORMAL, t.onSurfaceVariant));
+            statusLabel.setMaxWidth(Double.MAX_VALUE);
+            statusLabel.setVisible(false);
+            statusLabel.setManaged(false);
+
+            VBox.setMargin(nickField, new Insets(8, 0, 0, 0));
+            VBox.setMargin(hostBtn, new Insets(6, 0, 0, 0));
+            VBox.setMargin(ipToggle, new Insets(8, 0, 0, 0));
+            VBox.setMargin(statusLabel, new Insets(8, 0, 0, 0));
+
+            node.getChildren().addAll(title, desc, ipLine, nickField, hostBtn, cancelWait,
+                    discRow, roomsBox, ipToggle, ipArea, statusLabel);
+
+            finder = new LanFinder(list -> Platform.runLater(() -> updateRooms(list)));
+            updateRooms(List.of());
+            syncUi();
+            lanPanelBuilt = true;
+        }
+
+        // ---- 进入 / 离开
+
+        void enter() {
+            if (!finder.isRunning()) {
+                finder.start();
+            }
+            syncUi();
+        }
+
+        void leave() {
+            finder.stop();
+            cancelHostOnly();
+            if (connecting) {
+                connecting = false;
+                syncUi();
+            }
+        }
+
+        void dispose() {
+            finder.stop();
+            cancelHostOnly();
+            connecting = false;
+        }
+
+        // ---- 列表
+
+        private void updateRooms(List<LanRoom> list) {
+            if (disposed) {
+                return;
+            }
+            List<LanRoom> visible = new ArrayList<>();
+            for (LanRoom r : list) {
+                if (myRoomCode != null && r.id().equals(myRoomCode)) {
+                    continue; // 自己开的房间不显示
+                }
+                visible.add(r);
+            }
+            rooms = visible;
+            rebuildRooms();
+            syncUi();
+        }
+
+        private void rebuildRooms() {
+            if (roomsBox == null) {
+                return;
+            }
+            Tokens t = Tokens.active;
+            boolean busy = hosting || connecting;
+            roomsBox.getChildren().clear();
+            if (rooms.isEmpty()) {
+                roomsBox.getChildren().add(Ui.label(I18n.t(busy ? "正在搜索…" : "没有发现在线房间"), 12, FontWeight.NORMAL, t.onSurfaceVariant));
+                Label hint = Ui.wrap(Ui.label(I18n.t("两台设备都要在同一个局域网，且允许访问网络。"), 11.5, FontWeight.NORMAL,
+                        Tokens.alpha(t.onSurfaceVariant, 0.75)));
+                hint.setMaxWidth(Double.MAX_VALUE);
+                roomsBox.getChildren().add(hint);
+            } else {
+                for (LanRoom room : rooms) {
+                    roomsBox.getChildren().add(roomRow(room));
+                }
+                roomsBox.getChildren().add(Ui.label(I18n.t("点一下直接加入"), 11.5, FontWeight.NORMAL,
+                        Tokens.alpha(t.onSurfaceVariant, 0.75)));
+            }
+            countLabel.setText(rooms.isEmpty() ? "" : I18n.discoveredCount(rooms.size()));
+        }
+
+        private Node roomRow(LanRoom room) {
+            Tokens t = Tokens.active;
+            Circle dot = new Circle(5, t.sideAccent(Side.BOTTOM));
+            Label title = Ui.label(I18n.roomTitle(room.name(), room.id()), 14, FontWeight.BOLD, t.onSurface);
+            Label detail = Ui.label(I18n.roomDetail(room.killKing(), room.host()), 11.5, FontWeight.NORMAL, t.onSurfaceVariant);
+            VBox texts = new VBox(1, title, detail);
+            texts.setAlignment(Pos.CENTER_LEFT);
+            HBox.setHgrow(texts, Priority.ALWAYS);
+            Label arrow = Ui.label("›", 20, FontWeight.NORMAL, t.onSurfaceVariant);
+            HBox row = new HBox(12, dot, texts, arrow);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.setPadding(new Insets(10, 14, 10, 14));
+            row.setMinHeight(58);
+            row.setCursor(Cursor.HAND);
+            Ui.rounded(row, t.background, 16, null, 0);
+            row.setOnMouseClicked(e -> {
+                if (hosting || connecting || disposed) {
+                    return;
+                }
+                connect(room.host(), room.port());
+            });
+            return row;
+        }
+
+        // ---- 状态同步
+
+        private void syncUi() {
+            if (node == null || hostBtn == null) {
+                return;
+            }
+            Tokens t = Tokens.active;
+            boolean busy = hosting || connecting;
+            hostBtn.setText(I18n.t(hosting ? "等待对手加入…" : "创建房间"));
+            hostBtn.setDisable(busy);
+            cancelWait.setVisible(hosting);
+            cancelWait.setManaged(hosting);
+            nickField.setDisable(busy);
+            refreshBtn.setDisable(busy);
+            ipToggle.setDisable(busy);
+            ipField.setDisable(busy);
+            String ip = ipField.getText() == null ? "" : ipField.getText().trim();
+            joinBtn.setText(I18n.t(connecting ? "正在连接…" : "加入房间"));
+            joinBtn.setDisable(busy || ip.isEmpty());
+            cancelConnect.setVisible(connecting);
+            cancelConnect.setManaged(connecting);
+            statusLabel.setText(status);
+            statusLabel.setTextFill(statusError ? t.error : t.onSurfaceVariant);
+            boolean shown = status != null && !status.isEmpty();
+            statusLabel.setVisible(shown);
+            statusLabel.setManaged(shown);
+        }
+
+        private void setStatus(String text, boolean error) {
+            status = text == null ? "" : text;
+            statusError = error;
+            syncUi();
+        }
+
+        // ---- 网络动作（与 LanView 相同的 TCP 会话逻辑，回调由 AppFrame 转到 JavaFX 线程）
+
+        private String displayNick(String fallbackZh) {
+            String n = prefs.nickname == null ? "" : prefs.nickname.trim();
+            return n.isEmpty() ? I18n.t(fallbackZh) : n;
+        }
+
+        private void startHosting() {
+            if (disposed || hosting || connecting) {
+                return;
+            }
+            String myName = displayNick("房主");
+            LanMeta meta = new LanMeta(prefs.win == WinCondition.KILL_KING, prefs.bottomMovesFirst, myName);
+            hosting = true;
+            hostCancel.set(false);
+            setStatus("", false);
+            LanAdvertiser adv = new LanAdvertiser(meta, LanSession.PORT);
+            advertiser = adv;
+            myRoomCode = adv.code();
+            adv.start();
+            rebuildRooms();
+            syncUi();
+            LanListener listener = app::onLanEvent;
+            Thread th = new Thread(() -> {
+                try {
+                    LanSession s = LanSession.hostAndWait(meta, LanSession.PORT, hostCancel::get, listener);
+                    Platform.runLater(() -> {
+                        if (s == null) {
+                            return; // 已取消
+                        }
+                        if (disposed) {
+                            s.send("bye");
+                            s.close("bye");
+                            return;
+                        }
+                        stopAdvertiser();
+                        hosting = false;
+                        myRoomCode = null;
+                        app.onLanConnected(s, meta, Side.BOTTOM, myName, null);
+                    });
+                } catch (IOException | RuntimeException e) {
+                    Platform.runLater(() -> {
+                        if (hostCancel.get() || disposed) {
+                            return;
+                        }
+                        stopAdvertiser();
+                        hosting = false;
+                        myRoomCode = null;
+                        setStatus(I18n.hostFailed(e.getMessage() == null ? String.valueOf(e) : e.getMessage()), true);
+                        rebuildRooms();
+                    });
+                }
+            }, "pc-lan-host");
+            th.setDaemon(true);
+            th.start();
+        }
+
+        private void stopAdvertiser() {
+            LanAdvertiser adv = advertiser;
+            advertiser = null;
+            if (adv != null) {
+                adv.stop();
+            }
+        }
+
+        /** 只取消「等待对手加入」（不影响正在进行的连接）。 */
+        private void cancelHostOnly() {
+            hostCancel.set(true);
+            stopAdvertiser();
+            if (hosting) {
+                hosting = false;
+                myRoomCode = null;
+                if (!disposed) {
+                    rebuildRooms();
+                    syncUi();
+                }
+            }
+        }
+
+        private void cancelConnectOnly() {
+            if (connecting) {
+                connecting = false;
+                setStatus("", false);
+                syncUi();
+            }
+        }
+
+        private void joinByIp(String ip) {
+            if (ip == null || ip.isBlank()) {
+                setStatus(I18n.t("请先填房主的 IP 地址"), true);
+                return;
+            }
+            connect(ip.trim(), LanSession.PORT);
+        }
+
+        private void connect(String host, int port) {
+            if (disposed || hosting || connecting) {
+                return;
+            }
+            String myName = displayNick("客人");
+            connecting = true;
+            status = I18n.t("正在连接…");
+            statusError = false;
+            rebuildRooms();
+            syncUi();
+            LanListener listener = app::onLanEvent;
+            Thread th = new Thread(() -> {
+                try {
+                    LanSession.JoinResult res = LanSession.join(host, port, 4000, myName, listener);
+                    Platform.runLater(() -> {
+                        connecting = false;
+                        if (disposed) {
+                            res.session().close("bye");
+                            return;
+                        }
+                        status = "";
+                        app.onLanConnected(res.session(), res.meta(), Side.TOP, myName, res.meta().hostName());
+                    });
+                } catch (IOException | RuntimeException e) {
+                    Platform.runLater(() -> {
+                        connecting = false;
+                        if (disposed) {
+                            return;
+                        }
+                        String detail = e.getMessage() == null || e.getMessage().isBlank()
+                                ? I18n.t("确认两台设备在同一个网络、且房主已开房间")
+                                : e.getMessage();
+                        setStatus(I18n.joinFailed(host, detail), true);
+                        rebuildRooms();
+                    });
+                }
+            }, "pc-lan-join");
+            th.setDaemon(true);
+            th.start();
+        }
     }
 }

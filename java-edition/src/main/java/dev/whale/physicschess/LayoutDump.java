@@ -1,49 +1,76 @@
 package dev.whale.physicschess;
 
-import javax.swing.AbstractButton;
-import javax.swing.JComponent;
-import javax.swing.JLabel;
-import javax.swing.JTextArea;
-import javax.swing.text.JTextComponent;
-import java.awt.Component;
-import java.awt.Container;
-import java.awt.Rectangle;
+import javafx.geometry.Bounds;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.control.Labeled;
+import javafx.scene.control.TextInputControl;
+import javafx.scene.layout.Background;
+import javafx.scene.layout.BackgroundFill;
+import javafx.scene.layout.Region;
+import javafx.scene.paint.Paint;
+import javafx.scene.shape.Shape;
 
-/** 调试用：-Dpc.dump=true 时把界面组件树和边界打到 stdout，方便检查布局有没有越界。 */
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** 调试用：-Dpc.dump=true 时把 JavaFX 节点树和场景坐标打到 stdout（或 -Dpc.dump.file=... 指定的 UTF-8 文件）。 */
 public final class LayoutDump {
 
     private LayoutDump() {
     }
 
-    public static void dump(Container root) {
+    public static void dump(Parent root) {
         StringBuilder sb = new StringBuilder();
         sb.append("=== layout dump ===\n");
         walk(root, 0, sb);
-        System.out.println(sb);
-        System.out.flush();
+        String file = System.getProperty("pc.dump.file");
+        if (file != null && !file.isBlank()) {
+            try {
+                Files.writeString(Path.of(file), sb.toString(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                System.out.println("dump write failed: " + e);
+            }
+        } else {
+            System.out.println(sb);
+            System.out.flush();
+        }
     }
 
-    private static void walk(Component c, int depth, StringBuilder sb) {
-        if (!c.isVisible()) {
+    private static void walk(Node n, int depth, StringBuilder sb) {
+        if (!n.isVisible()) {
             return;
         }
-        Rectangle b = new Rectangle(c.getX(), c.getY(), c.getWidth(), c.getHeight());
+        Bounds b = n.localToScene(n.getBoundsInLocal());
+        if (b == null) {
+            b = n.getBoundsInParent();
+        }
         sb.append("  ".repeat(Math.min(depth, 12)))
-                .append(c.getClass().getSimpleName())
-                .append(' ').append(b.x).append(',').append(b.y)
-                .append(' ').append(b.width).append('x').append(b.height);
-        if (c instanceof AbstractButton btn) {
-            sb.append("  \"").append(btn.getText() == null ? "" : btn.getText().replace('\n', ' ')).append('"');
-        } else if (c instanceof JLabel l) {
-            sb.append("  \"").append(l.getText() == null ? "" : l.getText().replace('\n', ' ')).append('"');
-        } else if (c instanceof JTextComponent tc) {
+                .append(n.getClass().getSimpleName())
+                .append(' ').append(Math.round(b.getMinX())).append(',').append(Math.round(b.getMinY()))
+                .append(' ').append(Math.round(b.getWidth())).append('x').append(Math.round(b.getHeight()));
+        if (n instanceof Labeled l && l.getText() != null && !l.getText().isEmpty()) {
+            sb.append("  \"").append(l.getText().replace('\n', ' ')).append('"');
+        } else if (n instanceof TextInputControl tc) {
             sb.append("  \"").append(tc.getText() == null ? "" : tc.getText().replace('\n', ' ')).append('"');
-        } else if (c instanceof JComponent jc && jc.getToolTipText() != null) {
-            sb.append("  tip=\"").append(jc.getToolTipText().replace('\n', ' ')).append('"');
+        }
+        if (n instanceof Region r) {
+            Background bg = r.getBackground();
+            if (bg != null && !bg.getFills().isEmpty()) {
+                BackgroundFill f = bg.getFills().get(0);
+                Paint p = f.getFill();
+                if (p != null) {
+                    sb.append(" bg=").append(p.toString());
+                }
+            }
+        } else if (n instanceof Shape s && s.getFill() != null) {
+            sb.append(" fill=").append(s.getFill());
         }
         sb.append('\n');
-        if (c instanceof Container ct) {
-            for (Component child : ct.getComponents()) {
+        if (n instanceof Parent p) {
+            for (Node child : p.getChildrenUnmodifiable()) {
                 walk(child, depth + 1, sb);
             }
         }

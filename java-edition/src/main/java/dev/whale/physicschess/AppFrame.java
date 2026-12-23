@@ -9,62 +9,96 @@ import dev.whale.physicschess.net.LanMeta;
 import dev.whale.physicschess.net.LanSession;
 import dev.whale.physicschess.ui.GameView;
 import dev.whale.physicschess.ui.HomeView;
-import dev.whale.physicschess.ui.LanView;
 import dev.whale.physicschess.ui.Tokens;
 
-import javax.swing.JComponent;
-import javax.swing.JFrame;
-import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-import javax.swing.WindowConstants;
-import java.awt.BorderLayout;
-import java.awt.Dimension;
-import java.awt.Color;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.scene.layout.StackPane;
+import javafx.scene.paint.Color;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+import org.glavo.m3fx.controls.M3Dialog;
+import org.glavo.m3fx.controls.M3DialogHandle;
+import org.glavo.m3fx.controls.M3OverlayPane;
+import org.glavo.m3fx.theme.M3Theme;
+import org.glavo.m3fx.theme.M3ThemeManager;
+import org.glavo.monetfx.Brightness;
+
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 主窗口：一个 root 容器里同一时间只放一个页面（首页 / 局域网大厅 / 对局）。
+ * JavaFX 主窗口：同一时间只显示一个页面（首页 / 局域网大厅 / 对局）。
+ * 页面切换、主题、语言和网络回调都走 JavaFX 线程。
  */
-public final class AppFrame extends JFrame {
+public final class AppFrame extends Application {
+
+    private static final Color SEED = Color.web("#6750a4");
 
     private final Prefs prefs = new Prefs();
-    private final JPanel root = new JPanel(new BorderLayout());
+    private final StackPane root = new StackPane();
+    private final M3OverlayPane overlay = new M3OverlayPane();
 
+    private Stage stage;
+    private Scene scene;
+    private M3Theme theme;
     private HomeView home;
-    private LanView lanView;
-    private volatile GameView gameView;
+    private GameView gameView;
     /** 对局页面还没建好时先到的 PeerJoined 名字。 */
     private volatile String pendingPeer;
 
-    public AppFrame() {
-        super("Physics Chess");
-        setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
-        root.setOpaque(true);
-        setContentPane(root);
-    }
-
-    public void boot() {
+    @Override
+    public void start(Stage stage) {
+        this.stage = stage;
         prefs.load();
         I18n.setLang(prefs.lang);
+
+        root.getStyleClass().add("pc-root");
+        overlay.setMinWidth(0);
+        overlay.setMinHeight(0);
+        overlay.setPrefSize(1040, 840);
+        root.getChildren().add(overlay);
+
+        scene = new Scene(root, 1040, 840);
         applyTheme();
-        setMinimumSize(new Dimension(880, 740));
-        setSize(1040, 840);
-        setLocationRelativeTo(null);
+
+        stage.setTitle("Physics Chess");
+        stage.setMinWidth(880);
+        stage.setMinHeight(740);
+        stage.setWidth(1040);
+        stage.setHeight(840);
+        stage.setScene(scene);
         showHome();
-        setVisible(true);
+        stage.show();
+
         if (Boolean.getBoolean("pc.dump")) {
             int every = Integer.getInteger("pc.dump.every", 0);
-            javax.swing.Timer t = new javax.swing.Timer(every > 0 ? every : 900, e -> LayoutDump.dump(root));
-            t.setRepeats(every > 0);
-            t.start();
+            Timeline t = new Timeline(new KeyFrame(Duration.millis(every > 0 ? every : 900),
+                    e -> LayoutDump.dump(root)));
+            t.setCycleCount(every > 0 ? Timeline.INDEFINITE : 1);
+            t.play();
         }
+    }
+
+    @Override
+    public void stop() {
+        disposeGame();
+        disposeHome();
     }
 
     public void savePrefs() {
         prefs.save();
+    }
+
+    /** 弹出 m3fx 对话框；直接交给覆盖层，随主题着色。 */
+    public M3DialogHandle showDialog(M3Dialog dialog) {
+        return overlay.showDialog(dialog);
     }
 
     // ------------------------------------------------------------ 主题 / 语言
@@ -78,10 +112,14 @@ public final class AppFrame extends JFrame {
         } else {
             dark = systemPrefersDark();
         }
-        Tokens.active = dark ? Tokens.DARK : Tokens.LIGHT;
-        Color bg = Tokens.active.background;
-        root.setBackground(bg);
-        getContentPane().setBackground(bg);
+        theme = M3Theme.fromSeed(SEED, Brightness.valueOf(dark ? "DARK" : "LIGHT"));
+        Tokens.active = Tokens.fromTheme(theme);
+        if (scene != null) {
+            M3ThemeManager.install(scene, theme);
+        }
+        if (root != null) {
+            root.setStyle("-fx-background-color: " + Tokens.web(Tokens.active.background) + ";");
+        }
     }
 
     /** 读 Windows 的「应用使用浅色主题」开关：0 → 深色。拿不到就当浅色。 */
@@ -131,47 +169,30 @@ public final class AppFrame extends JFrame {
 
     private void rebuildCurrent() {
         if (gameView != null) {
-            gameView.repaint();
-            root.repaint();
-            return;
+            return; // 对局界面没有主题 / 语言入口，保留当前对局
         }
-        if (lanView != null) {
-            showLan();
-        } else {
-            showHome();
-        }
+        showHome();
     }
 
     // ------------------------------------------------------------ 页面切换
 
-    private void setView(JComponent view) {
-        root.removeAll();
-        root.add(view, BorderLayout.CENTER);
-        root.revalidate();
-        root.repaint();
+    private void setView(Node view) {
+        overlay.setContent(view);
     }
 
     public void showHome() {
         disposeGame();
-        disposeLanView();
+        disposeHome();
         home = new HomeView(this, prefs);
         setView(home);
-        home.requestFocusInWindow();
+        home.requestFocus();
     }
 
-    public void showLan() {
-        disposeGame();
-        disposeLanView();
-        home = null;
-        lanView = new LanView(this, prefs);
-        setView(lanView);
-        lanView.requestFocusInWindow();
-    }
-
-    private void disposeLanView() {
-        if (lanView != null) {
-            lanView.dispose();
-            lanView = null;
+    /** 离开首页时停掉它的 UDP 发现 / 正在等待的房间。 */
+    private void disposeHome() {
+        if (home != null) {
+            home.dispose();
+            home = null;
         }
     }
 
@@ -183,7 +204,7 @@ public final class AppFrame extends JFrame {
         }
     }
 
-    /** 首页点「开始对局」：人机 / 双人本地开局。联机走 {@link #showLan()}。 */
+    /** 首页点「开始对局」：人机 / 双人本地开局（联机在大厅面板里建房 / 加入）。 */
     public void startNewMatch() {
         int seed = new Random().nextInt(Integer.MAX_VALUE);
         Match m = new Match(prefs.mode, prefs.win, prefs.difficulty, seed, prefs.bottomMovesFirst,
@@ -191,21 +212,20 @@ public final class AppFrame extends JFrame {
         showGame(m);
     }
 
-    private void showGame(Match m) {
+    public void showGame(Match m) {
         disposeGame();
-        disposeLanView();
-        home = null;
+        disposeHome();
         GameView gv = new GameView(this, prefs, m);
         gameView = gv;
         setView(gv);
         gv.start();
-        gv.requestFocusInWindow();
+        gv.requestFocus();
     }
 
-    /** 局域网大厅拿到连接后调用（EDT）。 */
+    /** 局域网大厅拿到连接后调用（JavaFX 线程）。 */
     public void onLanConnected(LanSession session, LanMeta meta, Side mySide, String myName, String peerName) {
-        if (gameView != null || lanView == null) {
-            // 已经离开了大厅
+        if (gameView != null || home == null) {
+            // 已经离开了首页（联机面板）
             session.close("已断开");
             return;
         }
@@ -221,9 +241,9 @@ public final class AppFrame extends JFrame {
         showGame(m);
     }
 
-    /** LanSession 的监听器：网络线程里回调，转到 EDT。 */
+    /** LanSession 的监听器：网络线程里回调，转到 JavaFX 线程。 */
     public void onLanEvent(LanEvent ev) {
-        SwingUtilities.invokeLater(() -> {
+        Platform.runLater(() -> {
             GameView gv = gameView;
             if (gv != null) {
                 gv.onLanEvent(ev);

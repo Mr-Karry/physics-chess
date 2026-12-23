@@ -6,48 +6,96 @@ import dev.whale.physicschess.Prefs;
 import dev.whale.physicschess.core.GameEngine;
 import dev.whale.physicschess.core.GameMode;
 import dev.whale.physicschess.core.Piece;
+import dev.whale.physicschess.core.PieceType;
 import dev.whale.physicschess.core.Rules;
 import dev.whale.physicschess.core.Side;
 import dev.whale.physicschess.core.WinCondition;
 import dev.whale.physicschess.i18n.I18n;
 import dev.whale.physicschess.net.LanEvent;
+import javafx.animation.AnimationTimer;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.PauseTransition;
+import javafx.animation.ScaleTransition;
+import javafx.animation.Timeline;
+import javafx.application.Platform;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
+import javafx.geometry.HPos;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.geometry.VPos;
+import javafx.scene.Cursor;
+import javafx.scene.Node;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.control.Label;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
+import javafx.scene.text.Font;
+import javafx.scene.text.FontWeight;
+import javafx.scene.text.TextAlignment;
+import javafx.util.Duration;
+import org.glavo.m3fx.controls.M3Button;
+import org.glavo.m3fx.controls.M3ButtonVariant;
+import org.glavo.m3fx.controls.M3Dialog;
+import org.glavo.m3fx.controls.M3DialogHandle;
+import org.glavo.m3fx.controls.M3DialogPane;
 
-import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
-import java.awt.BasicStroke;
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.FontMetrics;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.awt.geom.RoundRectangle2D;
-import java.util.function.Consumer;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * 对局页面：顶部两张计分卡 + 暂停、中间棋盘、底部状态提示；暂停与结算用 {@link Sheet} 弹出。
- * <p>逻辑与 Kotlin 桌面版一致：16ms 主循环推物理、AI 自动出手、联机「谁出手谁权威」。</p>
+ * 对局页面：照着 Android 版 {@code GameScreen.kt} 的布局适配 JavaFX。
+ *
+ * <p>竖屏：计分卡（或双人信息条）在上、棋盘居中、回合条 / 已碎棋子 / 提示在下；
+ * 横屏：棋盘在左，计分与回合在右。联网「谁出手谁权威」的逻辑与旧版一致。</p>
  */
-public class GameView extends JPanel {
+public final class GameView extends StackPane {
 
-    private static final int CARD_H = 64;
-    private static final int TOP = 14;
+    /** 棋盘最多左右各平移 3.5 格（占棋盘宽度的比例）。 */
+    private static final double PAN_LIMIT = 0.4375;
 
     private final AppFrame app;
     private final Prefs prefs;
     private final Match match;
     private final GameEngine engine;
     private final BoardView board;
-    private final M3Button pauseBtn;
-    private final Timer timer;
+    private final AnimationTimer timer;
     private final Side controlSide;
+    private final boolean humanMode;
 
-    private Sheet sheet;
+    private final StackPane content = new StackPane();
+    private final StackPane stampLayer = new StackPane();
+    private final List<PanBar> panBars = new ArrayList<>();
+    private final DoubleProperty pan = new SimpleDoubleProperty(0);
+
+    // 每次重建布局时重新赋值
+    private boolean layoutBuilt;
+    private boolean landscape;
+    private ScoreCard bottomCard;
+    private ScoreCard topCard;
+    private HumanBar humanTop;
+    private HumanBar humanBottom;
+    private TurnBanner turnBanner;
+    private HBox fallenStrip;
+    private Label hintLabel;
+    private String fallenKey;
+
+    // 状态
+    private M3DialogHandle dialog;
     private boolean disposed;
-    private long lastNanos = System.nanoTime();
+    private boolean timerStarted;
+    private boolean running;
+    private long lastNanos;
     private float aiThink;
     private boolean shownResult;
     private boolean awaitingSync;
@@ -58,25 +106,27 @@ public class GameView extends JPanel {
     private long hintUntil;
     private String peerName;
     private String peerGone;
-
-    // 布局
-    private final int[][] cardRects = new int[2][4];
-    private int hintY;
-    private int hintH = 40;
+    private Side lastActive;
+    private Timeline panAnim;
+    private PauseTransition resultDelay;
+    private double boardWidthPx;
 
     public GameView(AppFrame app, Prefs prefs, Match match) {
         this.app = app;
         this.prefs = prefs;
         this.match = match;
         this.engine = new GameEngine(match.mode(), match.win(), match.difficulty(), match.seed(), match.bottomMovesFirst());
+        this.humanMode = match.mode() == GameMode.VS_HUMAN;
         this.peerName = match.peerName() == null ? "" : match.peerName();
         this.controlSide = match.mode() == GameMode.LAN
                 ? match.mySide()
-                : (match.mode() == GameMode.VS_HUMAN ? engine.activeSide() : Side.BOTTOM);
-        this.hintMessage = null;
-        this.peerGone = null;
-        setOpaque(true);
-        setLayout(null);
+                : (humanMode ? engine.activeSide() : Side.BOTTOM);
+        this.lastActive = engine.activeSide();
+
+        setStyle("-fx-background-color: " + Tokens.web(Tokens.active.background) + ";");
+        content.setPickOnBounds(true);
+        stampLayer.setMouseTransparent(true);
+        getChildren().addAll(content, stampLayer);
 
         this.board = new BoardView(engine, new BoardView.Callback() {
             @Override
@@ -92,53 +142,283 @@ public class GameView extends JPanel {
         board.setControlSide(controlSide);
         board.setFlipped(match.isLan() && match.mySide() == Side.TOP);
         board.setSwapped(!match.bottomMovesFirst());
-        add(board);
-
-        pauseBtn = new M3Button(I18n.t("暂停对局"), M3Button.Kind.OUTLINED);
-        pauseBtn.addActionListener(e -> showPause());
-        add(pauseBtn);
-
-        timer = new Timer(16, e -> tick());
-        timer.setCoalesce(true);
-        addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(MouseEvent e) {
-                board.requestFocusInWindow();
+        board.widthProperty().addListener((o, a, b) -> boardWidthPx = b.doubleValue());
+        pan.addListener((o, a, b) -> {
+            board.setPanFraction(b.doubleValue());
+            for (PanBar pb : panBars) {
+                pb.redraw();
             }
         });
+
+        widthProperty().addListener((o, a, b) -> checkOrientation());
+        heightProperty().addListener((o, a, b) -> checkOrientation());
+
+        this.timer = new AnimationTimer() {
+            @Override
+            public void handle(long now) {
+                if (disposed || !running) {
+                    return;
+                }
+                if (lastNanos == 0) {
+                    lastNanos = now;
+                    return;
+                }
+                double dt = Math.min(0.05, (now - lastNanos) / 1_000_000_000.0);
+                lastNanos = now;
+                tick(dt);
+            }
+        };
     }
 
-    /** 进入页面后由 AppFrame 调用：开始主循环。 */
+    // ------------------------------------------------------------ 生命周期
+
     public void start() {
-        lastNanos = System.nanoTime();
-        timer.start();
+        if (disposed) {
+            return;
+        }
+        rebuildIfNeeded();
+        lastNanos = 0;
+        running = true;
+        if (!timerStarted) {
+            timer.start();
+            timerStarted = true;
+        }
+        updateHud();
+        board.redraw();
     }
 
-    /** 离开页面：停表、关联机连接。 */
     public void dispose() {
         if (disposed) {
             return;
         }
         disposed = true;
+        running = false;
         timer.stop();
+        timerStarted = false;
+        if (panAnim != null) {
+            panAnim.stop();
+        }
+        if (resultDelay != null) {
+            resultDelay.stop();
+        }
+        M3DialogHandle h = dialog;
+        dialog = null;
+        if (h != null) {
+            h.requestClose();
+        }
         if (match.isLan() && !match.lan().isClosed()) {
             match.lan().close("已断开");
         }
     }
 
-    // ------------------------------------------------------------ 主循环
+    // ------------------------------------------------------------ 布局
 
-    private void tick() {
-        if (disposed) {
+    private void checkOrientation() {
+        if (getWidth() <= 0 || getHeight() <= 0) {
             return;
         }
-        long nowNanos = System.nanoTime();
-        float dt = Math.max(0f, Math.min(0.05f, (nowNanos - lastNanos) / 1_000_000_000f));
-        lastNanos = nowNanos;
-        long nowMs = System.currentTimeMillis();
-        engine.tick(dt, nowMs);
+        boolean ls = getWidth() > getHeight();
+        if (!layoutBuilt || ls != landscape) {
+            rebuildIfNeeded();
+        }
+    }
 
-        // AI
+    private void rebuildIfNeeded() {
+        double w = getWidth();
+        double h = getHeight();
+        if (w <= 0 || h <= 0) {
+            layoutBuilt = false;
+            return;
+        }
+        boolean ls = w > h;
+        layoutBuilt = true;
+        landscape = ls;
+        panBars.clear();
+        bottomCard = null;
+        topCard = null;
+        humanTop = null;
+        humanBottom = null;
+        turnBanner = null;
+        fallenStrip = null;
+        fallenKey = null;
+        hintLabel = null;
+        content.getChildren().clear();
+        content.getChildren().add(ls ? buildLandscape() : buildPortrait());
+        pan.set(pan.get());
+        board.redraw();
+        if (engine.isOver()) {
+            updateHud();
+        }
+    }
+
+    private Region buildPortrait() {
+        Tokens t = Tokens.active;
+        VBox col = new VBox(0);
+        col.setAlignment(Pos.TOP_CENTER);
+        col.setPadding(new Insets(0, 16, 0, 16));
+
+        if (humanMode) {
+            humanTop = new HumanBar(Side.TOP, true, false);
+            col.getChildren().add(humanTop);
+        } else {
+            col.getChildren().add(buildScoreHeader(false));
+        }
+
+        Region topSpace = new Region();
+        VBox.setVgrow(topSpace, Priority.ALWAYS);
+        topSpace.setPrefHeight(humanMode ? 36 : 16);
+        col.getChildren().add(topSpace);
+
+        if (humanMode) {
+            addPanBar(col, t.paint(Side.TOP));
+            col.getChildren().add(space(8));
+        }
+
+        col.getChildren().add(new BoardSlot());
+
+        col.getChildren().add(space(8));
+        addPanBar(col, t.paint(Side.BOTTOM));
+
+        Region midSpace = new Region();
+        VBox.setVgrow(midSpace, Priority.ALWAYS);
+        midSpace.setPrefHeight(humanMode ? 36 : 10);
+        col.getChildren().add(midSpace);
+
+        if (humanMode) {
+            humanBottom = new HumanBar(Side.BOTTOM, false, true);
+            col.getChildren().add(humanBottom);
+        } else {
+            turnBanner = new TurnBanner();
+            col.getChildren().add(turnBanner);
+        }
+
+        col.getChildren().add(space(10));
+        fallenStrip = new HBox(6);
+        fallenStrip.setAlignment(Pos.CENTER);
+        fallenStrip.setMinHeight(22);
+        col.getChildren().add(fallenStrip);
+        col.getChildren().add(space(8));
+        hintLabel = newHintLabel();
+        col.getChildren().add(hintLabel);
+
+        if (!humanMode) {
+            Region bottomSpace = new Region();
+            VBox.setVgrow(bottomSpace, Priority.ALWAYS);
+            bottomSpace.setPrefHeight(10);
+            col.getChildren().add(bottomSpace);
+        }
+        col.getChildren().add(space(10));
+        return col;
+    }
+
+    private Region buildLandscape() {
+        Tokens t = Tokens.active;
+        GridPane grid = new GridPane();
+        grid.setPadding(new Insets(10, 16, 10, 16));
+        grid.setHgap(18);
+        ColumnConstraints c1 = new ColumnConstraints();
+        c1.setPercentWidth(52.4);
+        c1.setHgrow(Priority.ALWAYS);
+        c1.setHalignment(HPos.CENTER);
+        ColumnConstraints c2 = new ColumnConstraints();
+        c2.setPercentWidth(47.6);
+        c2.setHgrow(Priority.ALWAYS);
+        c2.setHalignment(HPos.CENTER);
+        grid.getColumnConstraints().addAll(c1, c2);
+
+        VBox left = new VBox(8);
+        left.setAlignment(Pos.CENTER);
+        if (humanMode) {
+            addPanBar(left, t.paint(Side.TOP));
+        }
+        BoardSlot slot = new BoardSlot();
+        VBox.setVgrow(slot, Priority.ALWAYS);
+        left.getChildren().add(slot);
+        addPanBar(left, t.paint(Side.BOTTOM));
+        grid.add(left, 0, 0);
+
+        VBox right = new VBox(0);
+        right.setAlignment(Pos.CENTER);
+        right.setFillWidth(true);
+        if (humanMode) {
+            humanTop = new HumanBar(Side.TOP, true, false);
+            humanBottom = new HumanBar(Side.BOTTOM, false, true);
+            right.getChildren().addAll(humanTop, space(10), humanBottom);
+        } else {
+            right.getChildren().add(buildScoreHeader(true));
+            right.getChildren().add(space(14));
+            turnBanner = new TurnBanner();
+            right.getChildren().add(turnBanner);
+        }
+        right.getChildren().add(space(10));
+        fallenStrip = new HBox(6);
+        fallenStrip.setAlignment(Pos.CENTER);
+        fallenStrip.setMinHeight(22);
+        right.getChildren().add(fallenStrip);
+        right.getChildren().add(space(10));
+        hintLabel = newHintLabel();
+        right.getChildren().add(hintLabel);
+        grid.add(right, 1, 0);
+        return grid;
+    }
+
+    private void addPanBar(VBox box, Tokens.PiecePaint paint) {
+        PanBar pb = new PanBar(paint);
+        panBars.add(pb);
+        box.getChildren().add(pb);
+    }
+
+    private static Region space(double h) {
+        Region r = new Region();
+        r.setMinHeight(h);
+        r.setPrefHeight(h);
+        r.setMaxHeight(h);
+        return r;
+    }
+
+    private Region buildScoreHeader(boolean stacked) {
+        bottomCard = new ScoreCard(Side.BOTTOM);
+        topCard = new ScoreCard(Side.TOP);
+        if (stacked) {
+            VBox col = new VBox(10);
+            col.setFillWidth(true);
+            col.setAlignment(Pos.CENTER);
+            M3Button pause = new M3Button(I18n.t("暂停"), M3ButtonVariant.TONAL);
+            pause.setFont(Font.font(null, FontWeight.BOLD, 14));
+            pause.setOnAction(e -> showPause());
+            col.getChildren().addAll(bottomCard, topCard, pause);
+            return col;
+        }
+        HBox row = new HBox(12);
+        row.setAlignment(Pos.CENTER);
+        row.setPadding(new Insets(10, 0, 0, 0));
+        HBox.setHgrow(bottomCard, Priority.ALWAYS);
+        HBox.setHgrow(topCard, Priority.ALWAYS);
+        M3Button pause = new M3Button("II", M3ButtonVariant.TONAL);
+        pause.setFont(Font.font(null, FontWeight.BLACK, 15));
+        pause.setMinHeight(48);
+        pause.setPrefHeight(48);
+        pause.setOnAction(e -> showPause());
+        row.getChildren().addAll(bottomCard, topCard, pause);
+        return row;
+    }
+
+    private Label newHintLabel() {
+        Label l = new Label();
+        l.setFont(Font.font(null, FontWeight.NORMAL, 12.5));
+        l.setTextFill(Tokens.active.onSurfaceVariant);
+        l.setWrapText(true);
+        l.setTextAlignment(TextAlignment.CENTER);
+        l.setAlignment(Pos.CENTER);
+        l.setMaxWidth(Double.MAX_VALUE);
+        return l;
+    }
+
+    // ------------------------------------------------------------ 每帧
+
+    private void tick(double dt) {
+        engine.tick((float) dt, System.currentTimeMillis());
+
         if (match.mode() == GameMode.VS_ANDROID && !engine.isOver() && engine.activeSide() == Side.TOP) {
             aiThink += dt;
             if (aiThink >= Rules.AI_THINK_TIME && engine.isSettled()) {
@@ -149,31 +429,126 @@ public class GameView extends JPanel {
             aiThink = 0f;
         }
 
-        // 联机：本地停稳后补一条权威局面
-        if (match.isLan() && myShotSeq > sentSeq && engine.isSettled()) {
+        if (match.isLan() && myShotSeq > sentSeq && (engine.isSettled() || engine.isOver())) {
             match.lan().sendState(engine.exportState());
             sentSeq = myShotSeq;
         }
 
+        long nowMs = System.currentTimeMillis();
         if (awaitingSync && nowMs > syncDeadline) {
             awaitingSync = false;
         }
-
-        if (!engine.isOver()) {
-            if (hintMessage != null && nowMs > hintUntil) {
-                hintMessage = null;
-            }
+        if (!engine.isOver() && hintMessage != null && nowMs > hintUntil) {
+            hintMessage = null;
         }
-        if (match.mode() == GameMode.VS_HUMAN) {
+        if (humanMode) {
             board.setControlSide(engine.activeSide());
         }
-        repaint();
+        if (lastActive != engine.activeSide()) {
+            lastActive = engine.activeSide();
+            resetPanSmooth();
+            if (turnBanner != null) {
+                turnBanner.pulse();
+            }
+        }
+
+        board.redraw();
+        updateHud();
 
         if (engine.isOver() && !shownResult) {
             shownResult = true;
-            timer.stop();
-            SwingUtilities.invokeLater(this::showResult);
+            running = false;
+            Platform.runLater(this::showResult);
         }
+    }
+
+    private void updateHud() {
+        if (bottomCard != null) {
+            bottomCard.update();
+        }
+        if (topCard != null) {
+            topCard.update();
+        }
+        if (humanTop != null) {
+            humanTop.update();
+        }
+        if (humanBottom != null) {
+            humanBottom.update();
+        }
+        if (turnBanner != null) {
+            turnBanner.update();
+        }
+        updateFallen();
+        updateHint();
+    }
+
+    private void updateHint() {
+        if (hintLabel == null) {
+            return;
+        }
+        Tokens t = Tokens.active;
+        if (hintMessage != null) {
+            hintLabel.setText(hintMessage);
+            hintLabel.setTextFill(t.primary);
+        } else {
+            hintLabel.setText(I18n.t("拖动己方棋子瞄准，松手甩出 · 拖横条可左右挪棋盘"));
+            hintLabel.setTextFill(t.onSurfaceVariant);
+        }
+    }
+
+    private void updateFallen() {
+        if (fallenStrip == null) {
+            return;
+        }
+        List<Piece> pieces = engine.pieces();
+        StringBuilder sb = new StringBuilder();
+        int dead = 0;
+        for (Piece p : pieces) {
+            if (!p.alive) {
+                dead++;
+                sb.append(p.side().ordinal()).append(p.type().ordinal()).append(',');
+            }
+        }
+        String key = sb.toString();
+        if (key.equals(fallenKey)) {
+            return;
+        }
+        fallenKey = key;
+        fallenStrip.getChildren().clear();
+        if (dead == 0) {
+            return;
+        }
+        Tokens t = Tokens.active;
+        fallenStrip.getChildren().add(Ui.label(I18n.t("已碎"), 11, FontWeight.NORMAL, t.onSurfaceVariant));
+        int shown = 0;
+        for (Piece p : pieces) {
+            if (p.alive) {
+                continue;
+            }
+            if (shown >= 12) {
+                break;
+            }
+            shown++;
+            fallenStrip.getChildren().add(fallenChip(p.side(), p.type()));
+        }
+        if (dead > 12) {
+            fallenStrip.getChildren().add(Ui.label("+" + (dead - 12), 11, FontWeight.NORMAL, t.onSurfaceVariant));
+        }
+    }
+
+    private Region fallenChip(Side side, PieceType type) {
+        Tokens.PiecePaint p = Tokens.active.paint(side);
+        StackPane box = new StackPane();
+        box.setMinSize(22, 22);
+        box.setPrefSize(22, 22);
+        box.setMaxSize(22, 22);
+        Circle c = new Circle(11);
+        c.setFill(p.face());
+        Label l = new Label(type.glyph());
+        l.setTextFill(p.ink());
+        l.setFont(Font.font(null, FontWeight.BLACK, 12));
+        box.getChildren().addAll(c, l);
+        return box;
     }
 
     // ------------------------------------------------------------ 输入回调
@@ -182,8 +557,9 @@ public class GameView extends JPanel {
         if (disposed) {
             return;
         }
-        boolean ok = engine.shoot(piece, dx, dy);
-        if (!ok) {
+        boolean okShot = engine.shoot(piece, dx, dy);
+        if (Boolean.getBoolean("pc.trace")) System.err.println("[trace] handleShot " + piece.type() + " dx=" + dx + " dy=" + dy + " ok=" + okShot);
+        if (!okShot) {
             return;
         }
         hintMessage = null;
@@ -198,28 +574,8 @@ public class GameView extends JPanel {
             return;
         }
         hintMessage = invalidHint();
-        hintUntil = System.currentTimeMillis() + 2200;
-        repaint();
-    }
-
-    private Side myControlSide() {
-        return match.mode() == GameMode.LAN ? match.mySide() : Side.BOTTOM;
-    }
-
-    private String turnText() {
-        if (match.isLan() && awaitingSync) {
-            return I18n.t("同步中…");
-        }
-        if (match.isLan() && engine.activeSide() != match.mySide()) {
-            return I18n.t("等对手出手…");
-        }
-        if (match.isLan()) {
-            return I18n.t("轮到你出手");
-        }
-        if (match.mode() == GameMode.VS_ANDROID) {
-            return engine.activeSide() == Side.TOP ? I18n.t("对手正在瞄准…") : I18n.t("轮到你出手");
-        }
-        return I18n.turnOf(engine.activeSide().label());
+        hintUntil = System.currentTimeMillis() + 1600;
+        updateHint();
     }
 
     private String invalidHint() {
@@ -232,13 +588,91 @@ public class GameView extends JPanel {
         if (match.isLan() && engine.activeSide() != match.mySide()) {
             return I18n.t("等对手出手…");
         }
-        if (engine.activeSide() != myControlSide()) {
+        if (match.isLan() && awaitingSync) {
+            return I18n.t("同步中…");
+        }
+        if (engine.activeSide() != controlSide && !humanMode) {
             return I18n.turnIsNow(engine.activeSide().label());
         }
         return I18n.t("按住自己的棋子拖动");
     }
 
-    // ------------------------------------------------------------ 联机事件（EDT）
+    private String turnText() {
+        if (engine.isOver()) {
+            if (engine.isDraw()) {
+                return I18n.t("同归于尽");
+            }
+            Side w = engine.winner();
+            if (w == null) {
+                return I18n.t("本局结束");
+            }
+            if (match.isLan()) {
+                return w == match.mySide() ? I18n.t("你赢了") : I18n.t("对手获胜");
+            }
+            return I18n.sideWins(w.label());
+        }
+        if (match.isLan()) {
+            if (awaitingSync) {
+                return I18n.t("同步中…");
+            }
+            if (engine.activeSide() != match.mySide()) {
+                return I18n.t("等对手出手…");
+            }
+            return I18n.t("轮到你出手");
+        }
+        if (match.mode() == GameMode.VS_ANDROID) {
+            if (engine.activeSide() == Side.TOP) {
+                return I18n.t("对手正在瞄准…");
+            }
+            return I18n.t("轮到你出手");
+        }
+        return I18n.turnOf(engine.activeSide().label());
+    }
+
+    private String nameFor(Side side) {
+        if (match.mode() == GameMode.VS_ANDROID) {
+            return side == Side.BOTTOM ? I18n.t("你") : "AI";
+        }
+        if (match.isLan()) {
+            if (side == match.mySide()) {
+                String n = match.myName();
+                return n == null || n.isEmpty() ? I18n.t("你") : n;
+            }
+            String p = peerName;
+            return p == null || p.isEmpty() ? I18n.t("对手") : p;
+        }
+        return side.label();
+    }
+
+    // ------------------------------------------------------------ 平移
+
+    private void addPanDelta(double dx) {
+        if (boardWidthPx <= 0) {
+            return;
+        }
+        if (panAnim != null) {
+            panAnim.stop();
+        }
+        setPan(pan.get() + dx / boardWidthPx);
+    }
+
+    private void setPan(double v) {
+        pan.set(Math.max(-PAN_LIMIT, Math.min(PAN_LIMIT, v)));
+    }
+
+    private void resetPanSmooth() {
+        if (pan.get() == 0) {
+            return;
+        }
+        if (panAnim != null) {
+            panAnim.stop();
+        }
+        panAnim = new Timeline(new KeyFrame(Duration.millis(320), new KeyValue(pan, 0.0,
+                Interpolator.EASE_BOTH)));
+        panAnim.play();
+    }
+
+    // ------------------------------------------------------------ 联机事件
 
     public void onLanEvent(LanEvent ev) {
         if (disposed) {
@@ -246,7 +680,6 @@ public class GameView extends JPanel {
         }
         if (ev instanceof LanEvent.PeerJoined pj) {
             peerName = pj.name();
-            repaint();
         } else if (ev instanceof LanEvent.RemoteShot rs) {
             Piece target = null;
             for (Piece p : engine.pieces()) {
@@ -257,9 +690,9 @@ public class GameView extends JPanel {
             }
             if (target != null) {
                 engine.shoot(target, rs.dx(), rs.dy());
+                awaitingSync = true;
+                syncDeadline = System.currentTimeMillis() + 6000;
             }
-            awaitingSync = true;
-            syncDeadline = System.currentTimeMillis() + 6000;
         } else if (ev instanceof LanEvent.RemoteState st) {
             engine.applyState(st.state());
             awaitingSync = false;
@@ -269,85 +702,138 @@ public class GameView extends JPanel {
                 engine.forceEnd(match.mySide(), "对手认输了");
             }
         } else if (ev instanceof LanEvent.RemoteRematch) {
-            engine.reset();
-            myShotSeq = 0;
-            sentSeq = 0;
-            awaitingSync = false;
-            shownResult = false;
-            hintMessage = null;
-            peerGone = null;
-            board.cancelDrag();
-            closeSheet();
-            lastNanos = System.nanoTime();
-            timer.restart();
+            hardReset();
         } else if (ev instanceof LanEvent.PeerLeft pl) {
             peerGone = pl.reason();
             if (!engine.isOver()) {
                 engine.forceEnd(match.mySide(), pl.reason());
             }
         }
-        repaint();
+        if (engine.isOver() && !shownResult) {
+            shownResult = true;
+            running = false;
+            showResult();
+        }
+        updateHud();
+    }
+
+    private void hardReset() {
+        if (disposed) {
+            return;
+        }
+        dialog = null;
+        if (engine.isOver() || shownResult) {
+            engine.reset();
+        } else {
+            engine.reset();
+        }
+        myShotSeq = 0;
+        sentSeq = 0;
+        awaitingSync = false;
+        shownResult = false;
+        hintMessage = null;
+        peerGone = null;
+        aiThink = 0f;
+        lastActive = engine.activeSide();
+        board.cancelDrag();
+        board.redraw();
+        stampLayer.getChildren().clear();
+        setPan(0);
+        lastNanos = 0;
+        running = true;
+        updateHud();
     }
 
     // ------------------------------------------------------------ 暂停 / 结算
 
-    private void openSheet(Sheet s) {
-        if (sheet != null) {
-            remove(sheet);
-        }
-        sheet = s;
-        add(s);
-        s.setBounds(0, 0, getWidth(), getHeight());
-        setComponentZOrder(s, 0);
-        revalidate();
-        s.open();
-    }
-
-    private void closeSheet() {
-        if (sheet != null) {
-            sheet.close();
-            remove(sheet);
-            sheet = null;
-            revalidate();
-            repaint();
-        }
+    private M3Dialog newDialog() {
+        M3Dialog d = new M3Dialog();
+        M3DialogPane pane = d.getDialogPane();
+        pane.setContainerMinWidth(340);
+        pane.setContainerMaxWidth(460);
+        return d;
     }
 
     private void showPause() {
-        if (disposed || (sheet != null && sheet.isOpen()) || engine.isOver()) {
+        if (disposed || dialog != null || engine.isOver()) {
             return;
         }
-        timer.stop();
+        running = false;
         board.cancelDrag();
         int out = 32 - engine.totalAlive(Side.BOTTOM) - engine.totalAlive(Side.TOP);
         String info = I18n.pauseInfo(engine.scoreP1(), engine.scoreP2(), engine.winCondition().label(), out);
-        Sheet s = new Sheet().title(I18n.t("暂停")).body(info).onDismiss(this::resumeFromPause);
-        s.action(I18n.t("继续"), M3Button.Kind.FILLED, this::resumeFromPause);
-        if (match.isLan()) {
-            s.action(I18n.t("认输"), M3Button.Kind.OUTLINED, this::resignFromPause);
+
+        M3Button resume = new M3Button(I18n.t("继续"), M3ButtonVariant.FILLED);
+        M3Button resign = match.isLan() ? new M3Button(I18n.t("认输"), M3ButtonVariant.OUTLINED) : null;
+        M3Button exit = new M3Button(I18n.t("退出对局"), M3ButtonVariant.TEXT);
+        if (resign != null) {
+            resign.setContentColor(Tokens.active.error);
         }
-        s.action(I18n.t("退出对局"), M3Button.Kind.TEXT, this::exitToMenu);
-        openSheet(s);
+
+        M3Dialog d = newDialog();
+        M3DialogPane pane = d.getDialogPane();
+        pane.setHeadline(I18n.t("暂停"));
+        pane.setSupportingText(info);
+        pane.getActions().add(resume);
+        if (resign != null) {
+            pane.getActions().add(resign);
+        }
+        pane.getActions().add(exit);
+        d.setOnHidden(ev -> {
+            if (dialog != null && dialog.getDialog() == d) {
+                dialog = null;
+            }
+            if (disposed) {
+                return;
+            }
+            M3Button a = ev.getAction();
+            if (a == resign) {
+                resignFromPause();
+            } else if (a == exit) {
+                exitToMenu();
+            } else {
+                resumeFromPause();
+            }
+        });
+        dialog = app.showDialog(d);
+    }
+
+    private void closeDialog() {
+        M3DialogHandle h = dialog;
+        dialog = null;
+        if (h != null) {
+            h.requestClose();
+        }
+    }
+
+    private void resumeLoop() {
+        if (disposed || engine.isOver()) {
+            return;
+        }
+        lastNanos = 0;
+        running = true;
+        if (!timerStarted) {
+            timer.start();
+            timerStarted = true;
+        }
     }
 
     private void resumeFromPause() {
         if (disposed) {
             return;
         }
-        closeSheet();
+        dialog = null;
         if (engine.isOver()) {
             return;
         }
-        lastNanos = System.nanoTime();
-        timer.start();
-        board.requestFocusInWindow();
+        resumeLoop();
+        updateHud();
     }
 
     private void resignFromPause() {
         if (disposed) {
             return;
         }
-        closeSheet();
         if (match.isLan()) {
             match.lan().sendResign();
         }
@@ -358,7 +844,6 @@ public class GameView extends JPanel {
     }
 
     private void exitToMenu() {
-        closeSheet();
         if (match.isLan() && !match.lan().isClosed()) {
             match.lan().close("已断开");
         }
@@ -369,7 +854,64 @@ public class GameView extends JPanel {
         if (disposed) {
             return;
         }
-        timer.stop();
+        running = false;
+        shownResult = true;
+        board.cancelDrag();
+        showStamp();
+        if (resultDelay != null) {
+            resultDelay.stop();
+        }
+        resultDelay = new PauseTransition(Duration.millis(700));
+        resultDelay.setOnFinished(e -> {
+            if (!disposed) {
+                showResultDialog();
+            }
+        });
+        resultDelay.play();
+    }
+
+    private void showStamp() {
+        stampLayer.getChildren().clear();
+        if (engine.isDraw() || engine.winner() == null) {
+            return;
+        }
+        Tokens t = Tokens.active;
+        Side w = engine.winner();
+        Tokens.PiecePaint p = t.paint(w);
+
+        Circle disc = new Circle(84);
+        disc.setFill(p.face());
+        Node icon = Icons.icon("thumb_up", 96, p.ink());
+        StackPane stamp = new StackPane(disc, icon);
+        stamp.setMinSize(168, 168);
+        stamp.setPrefSize(168, 168);
+        stamp.setMaxSize(168, 168);
+        stamp.setAlignment(Pos.CENTER);
+
+        Side myBottom = match.isLan() ? match.mySide() : Side.BOTTOM;
+        if (w != myBottom) {
+            stamp.setRotate(180);
+        }
+        stamp.setScaleX(0.35);
+        stamp.setScaleY(0.35);
+        stamp.setOpacity(0.0);
+        stampLayer.getChildren().add(stamp);
+
+        ScaleTransition st = new ScaleTransition(Duration.millis(420), stamp);
+        st.setToX(1.0);
+        st.setToY(1.0);
+        // JavaFX 的 SPLINE 只接受 [0,1] 内的控制点（CSS 的 cubic-bezier 才能越界）
+        st.setInterpolator(Interpolator.SPLINE(0.2, 0.9, 0.3, 1.0));
+        st.play();
+        javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(Duration.millis(120), stamp);
+        ft.setToValue(1.0);
+        ft.play();
+    }
+
+    private void showResultDialog() {
+        if (disposed || dialog != null) {
+            return;
+        }
         String title;
         if (engine.isDraw()) {
             title = I18n.t("同归于尽");
@@ -389,19 +931,41 @@ public class GameView extends JPanel {
                 : "全歼模式：吃光对方所有棋子");
         String msg = I18n.scoreLine(engine.scoreP1(), engine.scoreP2()) + "\n" + I18n.t(reason);
         boolean canReplay = !(match.isLan() && peerGone != null);
-        Sheet s = new Sheet().title(title).body(msg);
-        if (canReplay) {
-            s.action(I18n.t("再来一局"), M3Button.Kind.FILLED, this::playAgain);
+
+        M3Button again = canReplay ? new M3Button(I18n.t("再来一局"), M3ButtonVariant.FILLED) : null;
+        M3Button menu = new M3Button(I18n.t("返回菜单"), M3ButtonVariant.TEXT);
+
+        M3Dialog d = newDialog();
+        M3DialogPane pane = d.getDialogPane();
+        pane.setHeadline(title);
+        pane.setSupportingText(msg);
+        if (again != null) {
+            pane.getActions().add(again);
         }
-        s.action(I18n.t("返回菜单"), M3Button.Kind.OUTLINED, this::exitToMenu);
-        openSheet(s);
+        pane.getActions().add(menu);
+        d.setDismissOnScrimClick(false);
+        d.setOnHidden(ev -> {
+            if (dialog != null && dialog.getDialog() == d) {
+                dialog = null;
+            }
+            if (disposed) {
+                return;
+            }
+            M3Button a = ev.getAction();
+            if (a == again) {
+                playAgain();
+            } else if (a == menu) {
+                exitToMenu();
+            }
+        });
+        dialog = app.showDialog(d);
     }
 
     private void playAgain() {
         if (disposed) {
             return;
         }
-        closeSheet();
+        dialog = null;
         if (match.isLan()) {
             match.lan().sendRematch();
         }
@@ -413,112 +977,291 @@ public class GameView extends JPanel {
         hintMessage = null;
         peerGone = null;
         aiThink = 0f;
+        lastActive = engine.activeSide();
         board.cancelDrag();
-        lastNanos = System.nanoTime();
-        timer.restart();
-        repaint();
+        stampLayer.getChildren().clear();
+        setPan(0);
+        resumeLoop();
+        updateHud();
+        board.redraw();
     }
 
-    // ------------------------------------------------------------ 布局
+    // ============================================================ 内部组件
 
-    @Override
-    public void doLayout() {
-        int W = getWidth();
-        int H = getHeight();
-        int margin = 22;
-        int gap = 10;
+    /** 棋盘槽：把 {@link BoardView} 摆成居中的正方形（宽度上限 560）。 */
+    private final class BoardSlot extends Region {
+        BoardSlot() {
+            getChildren().add(board);
+            setMaxWidth(560);
+            setMinHeight(120);
+        }
 
-        Dimension pb = pauseBtn.getPreferredSize();
-        int pw = Math.min(pb.width, 118);
-        int ph = Math.min(pb.height, 44);
-        int py = TOP + (CARD_H - ph) / 2;
-        pauseBtn.setBounds(W - margin - pw, py, pw, ph);
+        @Override
+        protected double computePrefWidth(double height) {
+            return 560;
+        }
 
-        int cardsW = W - 2 * margin - pw - gap;
-        int firstW = Math.max(120, (cardsW - gap) / 2);
-        cardRects[0] = new int[]{margin, TOP, firstW, CARD_H};
-        cardRects[1] = new int[]{margin + firstW + gap, TOP, cardsW - firstW, CARD_H};
+        @Override
+        protected double computePrefHeight(double width) {
+            double w = Double.isNaN(width) || width <= 0 ? 560 : Math.min(560, width);
+            return Math.max(120, w);
+        }
 
-        int areaTop = TOP + CARD_H + 8;
-        int areaBottom = H - 10 - hintH;
-        int avail = Math.max(140, areaBottom - areaTop);
-        int size = Math.min(W - 28, avail);
-        board.setBounds((W - size) / 2, areaTop + (avail - size) / 2, size, size);
-        hintY = areaBottom;
+        @Override
+        protected double computeMinWidth(double height) {
+            return 0;
+        }
 
-        if (sheet != null) {
-            sheet.setBounds(0, 0, W, H);
-            sheet.doLayout();
+        @Override
+        protected double computeMinHeight(double width) {
+            return 0;
+        }
+
+        @Override
+        protected void layoutChildren() {
+            double side = Math.max(0, Math.min(getWidth(), getHeight()));
+            double x = (getWidth() - side) / 2.0;
+            double y = (getHeight() - side) / 2.0;
+            board.resizeRelocate(x, y, side, side);
         }
     }
 
-    // ------------------------------------------------------------ 绘制
+    /** 棋盘下的横条：拖动它左右平移棋盘。 */
+    private final class PanBar extends Region {
+        private final Tokens.PiecePaint paint;
+        private final Canvas canvas = new Canvas();
+        private double lastX;
 
-    private String nameOf(Side side) {
-        if (match.isLan()) {
-            if (side == match.mySide()) {
-                return match.myName() == null ? "" : match.myName();
+        PanBar(Tokens.PiecePaint paint) {
+            this.paint = paint;
+            setMinHeight(34);
+            setPrefHeight(34);
+            setMaxHeight(34);
+            setMaxWidth(Double.MAX_VALUE);
+            Ui.rounded(this, Tokens.active.containerHigh, 17, null, 0);
+            getChildren().add(canvas);
+            setCursor(Cursor.H_RESIZE);
+            setOnMousePressed(e -> {
+                if (panAnim != null) {
+                    panAnim.stop();
+                }
+                lastX = e.getX();
+            });
+            setOnMouseDragged(e -> {
+                double dx = e.getX() - lastX;
+                lastX = e.getX();
+                addPanDelta(dx);
+            });
+        }
+
+        @Override
+        protected double computePrefWidth(double height) {
+            return 240;
+        }
+
+        @Override
+        protected double computeMinWidth(double height) {
+            return 80;
+        }
+
+        @Override
+        protected double computePrefHeight(double width) {
+            return 34;
+        }
+
+        @Override
+        protected void layoutChildren() {
+            double w = getWidth();
+            double h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
             }
-            return peerName == null || peerName.isBlank() ? I18n.t("对手") : peerName;
+            canvas.setWidth(w);
+            canvas.setHeight(h);
+            redraw();
         }
-        if (match.mode() == GameMode.VS_ANDROID) {
-            return side == Side.BOTTOM ? match.myName() : "AI";
+
+        void redraw() {
+            double w = canvas.getWidth();
+            double h = canvas.getHeight();
+            if (w <= 1 || h <= 1) {
+                return;
+            }
+            GraphicsContext g = canvas.getGraphicsContext2D();
+            g.clearRect(0, 0, w, h);
+            // 轨道
+            g.setFill(Tokens.alpha(paint.rim(), 0.45));
+            g.fillRoundRect(w * 0.09, h / 2.0 - 1, w * 0.82, 2, 2, 2);
+            // 滑块
+            double thumbW = 66;
+            double thumbH = 26;
+            double travel = Math.max(0, (w - thumbW) / 2.0);
+            double frac = Math.max(-1, Math.min(1, pan.get() / PAN_LIMIT));
+            double x = (w - thumbW) / 2.0 + travel * frac;
+            double y = (h - thumbH) / 2.0;
+            g.setFill(paint.face());
+            g.fillRoundRect(x, y, thumbW, thumbH, 26, 26);
+            g.setFill(paint.ink());
+            g.setFont(Font.font(null, FontWeight.MEDIUM, 13));
+            g.setTextAlign(TextAlignment.CENTER);
+            g.setTextBaseline(VPos.CENTER);
+            g.fillText("⇆", x + thumbW / 2.0, y + thumbH / 2.0 + 0.5);
         }
-        return side.label();
     }
 
-    @Override
-    protected void paintComponent(Graphics gg) {
-        Graphics2D g = (Graphics2D) gg.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-        Tokens t = Tokens.active;
-        g.setColor(t.background);
-        g.fillRect(0, 0, getWidth(), getHeight());
+    /** 计分卡：小圆点 + 名字 + 剩余子数 + 大号分数。 */
+    private final class ScoreCard extends VBox {
+        private final Side side;
+        private final Label nameLabel;
+        private final Label aliveLabel;
+        private final Label scoreLabel;
+        private final Circle dot;
 
-        paintCard(g, t, cardRects[0], Side.BOTTOM);
-        paintCard(g, t, cardRects[1], Side.TOP);
-
-        // 底部提示
-        boolean alert = hintMessage != null;
-        String hint = alert ? hintMessage : turnText();
-        g.setFont(Tokens.bold(15f));
-        g.setColor(alert ? t.primary : t.onSurfaceVariant);
-        FontMetrics fm = g.getFontMetrics();
-        int tw = fm.stringWidth(hint);
-        g.drawString(hint, (getWidth() - tw) / 2, hintY + (hintH + fm.getAscent() - fm.getDescent()) / 2);
-        g.dispose();
-    }
-
-    private void paintCard(Graphics2D g, Tokens t, int[] r, Side side) {
-        boolean active = !engine.isOver() && engine.activeSide() == side;
-        int x = r[0], y = r[1], w = r[2], h = r[3];
-        g.setColor(active ? t.secondaryContainer : t.containerLow);
-        g.fill(new RoundRectangle2D.Double(x, y, w, h, 22, 22));
-        if (!active) {
-            g.setStroke(new BasicStroke(1f));
-            g.setColor(Tokens.alpha(t.outlineVariant, 0.55));
-            g.draw(new RoundRectangle2D.Double(x + 0.5, y + 0.5, w - 1, h - 1, 22, 22));
+        ScoreCard(Side side) {
+            super(0);
+            this.side = side;
+            setPadding(new Insets(10, 14, 10, 14));
+            setMinWidth(0);
+            setMaxWidth(Double.MAX_VALUE);
+            Tokens t = Tokens.active;
+            dot = new Circle(6);
+            nameLabel = Ui.label("", 13, FontWeight.MEDIUM, t.onSurface);
+            aliveLabel = Ui.label("", 11, FontWeight.NORMAL, t.onSurfaceVariant);
+            HBox head = new HBox(8);
+            head.setAlignment(Pos.CENTER_LEFT);
+            head.getChildren().addAll(dot, nameLabel, Ui.hspacer(), aliveLabel);
+            scoreLabel = Ui.label("0", 34, FontWeight.BLACK, t.onSurface);
+            getChildren().addAll(head, scoreLabel);
+            update();
         }
 
-        String name = nameOf(side);
-        g.setFont(Tokens.bold(15f));
-        g.setColor(active ? t.onSecondaryContainer : t.onSurface);
-        g.drawString(name, x + 16, y + 27);
+        void update() {
+            Tokens t = Tokens.active;
+            boolean active = engine.activeSide() == side && !engine.isOver();
+            Color fg = active ? t.onSideContainer(side) : t.onSurface;
+            nameLabel.setText(nameFor(side));
+            nameLabel.setTextFill(active ? fg : t.onSurfaceVariant);
+            aliveLabel.setText(I18n.aliveLeft(engine.totalAlive(side)));
+            aliveLabel.setTextFill(active ? Tokens.alpha(fg, 0.7) : t.onSurfaceVariant);
+            scoreLabel.setText(String.valueOf(side == Side.BOTTOM ? engine.scoreP1() : engine.scoreP2()));
+            scoreLabel.setTextFill(fg);
+            dot.setFill(t.paint(side).face());
+            Ui.bg(this, active ? t.sideContainer(side) : t.containerHigh, 16);
+        }
+    }
 
-        int score = side == Side.BOTTOM ? engine.scoreP1() : engine.scoreP2();
-        int alive = engine.totalAlive(side);
-        g.setFont(Tokens.regular(12.5f));
-        g.setColor(active ? t.onSecondaryContainer : t.onSurfaceVariant);
-        g.drawString(I18n.t("分值") + " " + score + " · " + I18n.aliveLeft(alive), x + 16, y + 49);
+    /** 双人对战用的一侧信息条；上方那条整体旋转 180°。 */
+    private final class HumanBar extends HBox {
+        private final Side side;
+        private final Circle dot;
+        private final Label nameLabel;
+        private final Label scoreLabel;
+        private final Label aliveLabel;
+        private final Region pillGap;
+        private final Label pill;
+        private final M3Button pauseBtn;
 
-        // 右侧的棋子色点（与棋盘上的颜色一致）
-        Side shown = match.bottomMovesFirst() ? side : side.other();
-        g.setColor(t.pieceFace(shown));
-        g.fillOval(x + w - 46, y + (h - 28) / 2, 28, 28);
-        g.setStroke(new BasicStroke(2f));
-        g.setColor(t.pieceRim(shown));
-        g.drawOval(x + w - 46, y + (h - 28) / 2, 28, 28);
+        HumanBar(Side side, boolean mirrored, boolean withPause) {
+            super(0);
+            this.side = side;
+            setAlignment(Pos.CENTER_LEFT);
+            setPadding(new Insets(4, withPause ? 6 : 14, 4, 14));
+            setMaxWidth(Double.MAX_VALUE);
+            if (mirrored) {
+                setRotate(180);
+            }
+            Tokens t = Tokens.active;
+            dot = new Circle(7);
+            nameLabel = Ui.label(side.label(), 13, FontWeight.MEDIUM, t.onSurfaceVariant);
+            scoreLabel = Ui.label("0", 28, FontWeight.BLACK, t.onSurface);
+            aliveLabel = Ui.label("", 11, FontWeight.NORMAL, t.onSurfaceVariant);
+            pillGap = new Region();
+            pillGap.setMinWidth(8);
+            pillGap.setPrefWidth(8);
+            pillGap.setMaxWidth(8);
+            pill = new Label(I18n.t("出手"));
+            pill.setFont(Font.font(null, FontWeight.BLACK, 11));
+            pill.setPadding(new Insets(4, 10, 4, 10));
+            getChildren().addAll(dot, gap(10), nameLabel, gap(12), scoreLabel, Ui.hspacer(),
+                    aliveLabel, pillGap, pill);
+            if (withPause) {
+                M3Button pause = new M3Button("II", M3ButtonVariant.TEXT);
+                pause.setFont(Font.font(null, FontWeight.BLACK, 14));
+                pause.setMinHeight(36);
+                pause.setPrefHeight(36);
+                pause.setOnAction(e -> showPause());
+                pauseBtn = pause;
+                getChildren().add(pauseBtn);
+            } else {
+                pauseBtn = null;
+            }
+            update();
+        }
+
+        private Region gap(double w) {
+            Region r = new Region();
+            r.setMinWidth(w);
+            r.setPrefWidth(w);
+            r.setMaxWidth(w);
+            return r;
+        }
+
+        void update() {
+            Tokens t = Tokens.active;
+            boolean active = engine.activeSide() == side && !engine.isOver();
+            Color c3 = active ? t.onSideContainer(side) : t.onSurfaceVariant;
+            dot.setFill(t.paint(side).face());
+            nameLabel.setTextFill(c3);
+            scoreLabel.setText(String.valueOf(side == Side.BOTTOM ? engine.scoreP1() : engine.scoreP2()));
+            scoreLabel.setTextFill(active ? c3 : t.onSurface);
+            aliveLabel.setText(I18n.aliveLeft(engine.totalAlive(side)));
+            aliveLabel.setTextFill(active ? Tokens.alpha(c3, 0.75) : t.onSurfaceVariant);
+            Ui.bg(this, active ? t.sideContainer(side) : t.containerHigh, 16);
+            pillGap.setVisible(active);
+            pillGap.setManaged(active);
+            pill.setVisible(active);
+            pill.setManaged(active);
+            if (active) {
+                pill.setTextFill(t.paint(side).ink());
+                Ui.bg(pill, t.paint(side).face(), 12);
+            }
+            if (pauseBtn != null) {
+                pauseBtn.setContentColor(c3);
+            }
+        }
+    }
+
+    /** 回合提示条：当前行动方配色的圆角横幅。 */
+    private final class TurnBanner extends Label {
+        TurnBanner() {
+            setFont(Font.font(null, FontWeight.NORMAL, 19));
+            setPadding(new Insets(10, 22, 10, 22));
+            update();
+        }
+
+        void update() {
+            Tokens t = Tokens.active;
+            boolean over = engine.isOver();
+            Color bg;
+            Color fg;
+            if (over) {
+                bg = t.errorContainer;
+                fg = t.onErrorContainer;
+            } else {
+                Side a = engine.activeSide();
+                bg = t.sideContainer(a);
+                fg = t.onSideContainer(a);
+            }
+            setText(turnText());
+            setTextFill(fg);
+            Ui.bg(this, bg, 24);
+        }
+
+        void pulse() {
+            javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(Duration.millis(90), this);
+            ft.setFromValue(0.55);
+            ft.setToValue(1.0);
+            ft.play();
+        }
     }
 }

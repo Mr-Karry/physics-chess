@@ -23,15 +23,6 @@ D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\net\La
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\BoardView.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\GameView.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\HomeView.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\Icon.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\IconButton.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\Icons.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\LanView.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\M3Button.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\M3Chip.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\M3Field.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\ModeCard.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\Sheet.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\TLabel.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\Tokens.java
-D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\Wrap.java
+D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\ui\Ui.java
