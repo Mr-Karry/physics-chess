@@ -48,20 +48,11 @@ java --module-path dist\lib ^
 
 > 运行时的 jar 来自 Glavo/m3fx 仓库本地构建的 `m3fx-1e49bb5.jar`，以及其发布依赖 `MonetFX-0.4.0.jar`、OpenJFX 21 的 `*-win.jar`、JetBrains annotations。`runtime\` 是 Windows x64 二进制，已在 `.gitignore` 里忽略；它包含在发布压缩包 `PhysicsChess-Java-edition.zip` 里。
 
-## 截图
-
-| | |
-| --- | --- |
-| ![英文联机大厅](docs/img/java_lan_en.png) 英文界面 · 联机面板（自动发现 + 手动 IP） | ![英文对局](docs/img/java_game_en.png) 对局中（人机） |
-
 ## 目录结构
 
 ```
 java-edition/
 ├─ dist/                         运行所需的产物（run.bat / jar / lib / runtime）
-├─ docs/
-│  ├─ img/                       界面截图
-│  └─ REPORT.md                  期末报告：需求、设计、实现、测试、问题
 ├─ lib/                          编译期依赖（JavaFX 21 / m3fx / MonetFX）
 ├─ src/main/java/dev/whale/physicschess/
 │  ├─ Main.java                  入口（Application.launch(AppFrame.class)）
@@ -113,7 +104,7 @@ java-edition/
 
 ## 从源码构建
 
-需要 JDK 17+（本机用的是 `C:\Users\Lenovo\AppData\Local\AndroidDev\jdk-17.0.20.1+1`）与 `lib/` 下的依赖 jar。
+需要 JDK 17+（本机用的是 `C:\Users\******\AppData\Local\AndroidDev\jdk-17.0.20.1+1`）与 `lib/` 下的依赖 jar。
 
 ```bat
 cd crazychess\java-edition
@@ -218,6 +209,5 @@ java -cp "out\classes;out\test-classes" dev.whale.physicschess.net.LanDiscoveryT
 
 ## 相关文档
 
-- 期末报告：[docs/REPORT.md](docs/REPORT.md)
 - 上游 Android / Kotlin 桌面版：[../README.md](../README.md)
 - m3fx：<https://github.com/Glavo/m3fx> · MonetFX：<https://github.com/Glavo/MonetFX>
