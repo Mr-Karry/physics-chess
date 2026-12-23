@@ -198,6 +198,7 @@ java -cp "out\classes;out\test-classes" dev.whale.physicschess.net.LanDiscoveryT
 - `Tokens` 从 m3fx 的 `M3Theme.colorScheme()` 取色并派生棋盘配色（`board`、`boardEdge`、`grid`、`wall`、`aim`、`selection`、双方棋子 `face/rim/ink`），与 Android `Theme.kt` 的 `boardColors` 一致；深浅色自动跟随。
 - 图标用 `M3SVGIcon` 的 Material 路径（`Icons.java`），缩放不失真。
 - 双语通过 `I18n.t(key)` 查表；切语言时 `AppFrame.rebuildCurrent()` 重建当前页面（对局中不重建）。
+- **普通文字颜色由 `Tokens` 决定，不再被 Modena 覆盖**：JavaFX 自带的 `.label { -fx-text-fill: -fx-text-background-color }` 会盖掉代码里的 `setTextFill()`；首页滚动容器为透明底设了 `-fx-background: transparent`，这个 ladder 颜色因此算成白色，浅色主题下全部文字会白到看不见。现在普通 `Label` 统一经 `Ui.plain()` 创建（去掉默认的 `label` 样式类、换成 `pc-label`），深浅色下的文字色都正常了。
 
 ## 已知限制
 

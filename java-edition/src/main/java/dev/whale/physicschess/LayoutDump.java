@@ -25,6 +25,10 @@ public final class LayoutDump {
     public static void dump(Parent root) {
         StringBuilder sb = new StringBuilder();
         sb.append("=== layout dump ===\n");
+        sb.append("tokens onSurface=").append(dev.whale.physicschess.ui.Tokens.active.onSurface)
+                .append(" onSurfaceVariant=").append(dev.whale.physicschess.ui.Tokens.active.onSurfaceVariant)
+                .append(" background=").append(dev.whale.physicschess.ui.Tokens.active.background)
+                .append(" dark=").append(dev.whale.physicschess.ui.Tokens.active.dark).append('\n');
         walk(root, 0, sb);
         String file = System.getProperty("pc.dump.file");
         if (file != null && !file.isBlank()) {
@@ -53,6 +57,7 @@ public final class LayoutDump {
                 .append(' ').append(Math.round(b.getWidth())).append('x').append(Math.round(b.getHeight()));
         if (n instanceof Labeled l && l.getText() != null && !l.getText().isEmpty()) {
             sb.append("  \"").append(l.getText().replace('\n', ' ')).append('"');
+            sb.append(" tf=").append(l.getTextFill());
         } else if (n instanceof TextInputControl tc) {
             sb.append("  \"").append(tc.getText() == null ? "" : tc.getText().replace('\n', ' ')).append('"');
         }

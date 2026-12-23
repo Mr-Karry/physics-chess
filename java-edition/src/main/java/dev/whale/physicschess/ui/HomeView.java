@@ -120,7 +120,7 @@ public final class HomeView extends StackPane {
         haloInner.setStroke(Tokens.alpha(t.sideAccent(Side.BOTTOM), 0.45));
         haloInner.setStrokeWidth(3);
         haloInner.setStrokeType(StrokeType.INSIDE);
-        Label haloText = new Label("♛");
+        Label haloText = Ui.plain(new Label("♛"));
         haloText.setFont(Font.font(null, FontWeight.NORMAL, 30));
         haloText.setTextFill(t.onSideContainer(Side.BOTTOM));
         StackPane halo = new StackPane(haloOuter, haloInner, haloText);
@@ -293,7 +293,7 @@ public final class HomeView extends StackPane {
         Circle circle = new Circle(size / 2);
         circle.setFill(new RadialGradient(0, 0, 0.5, 0.5, 0.5, true, CycleMethod.NO_CYCLE,
                 new Stop(0, Color.color(1, 1, 1, 0.42)), new Stop(1, accent)));
-        Label l = new Label(glyph);
+        Label l = Ui.plain(new Label(glyph));
         l.setFont(Font.font(null, FontWeight.NORMAL, size * 0.5));
         l.setTextFill(onColor);
         StackPane sp = new StackPane(circle, l);
@@ -423,7 +423,7 @@ public final class HomeView extends StackPane {
         disc.setStroke(paint.rim());
         disc.setStrokeWidth(2);
         disc.setStrokeType(StrokeType.INSIDE);
-        Label tick = new Label(selected ? "✓" : "");
+        Label tick = Ui.plain(new Label(selected ? "✓" : ""));
         tick.setFont(Font.font(null, FontWeight.BOLD, 12));
         tick.setTextFill(paint.ink());
         StackPane discBox = new StackPane(disc, tick);

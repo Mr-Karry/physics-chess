@@ -419,7 +419,7 @@ public final class GameView extends StackPane {
     }
 
     private Label newHintLabel() {
-        Label l = new Label();
+        Label l = Ui.plain(new Label());
         l.setFont(Font.font(null, FontWeight.NORMAL, 12.5));
         l.setTextFill(Tokens.active.onSurfaceVariant);
         l.setWrapText(true);
@@ -584,7 +584,7 @@ public final class GameView extends StackPane {
         box.setMaxSize(22, 22);
         Circle c = new Circle(11);
         c.setFill(p.face());
-        Label l = new Label(type.glyph());
+        Label l = Ui.plain(new Label(type.glyph()));
         l.setTextFill(p.ink());
         l.setFont(Font.font(null, FontWeight.BLACK, 12));
         box.getChildren().addAll(c, l);
@@ -1221,7 +1221,7 @@ public final class GameView extends StackPane {
             pillGap.setMinWidth(8);
             pillGap.setPrefWidth(8);
             pillGap.setMaxWidth(8);
-            pill = new Label(I18n.t("出手"));
+            pill = Ui.plain(new Label(I18n.t("出手")));
             pill.setFont(Font.font(null, FontWeight.BLACK, 11));
             pill.setPadding(new Insets(4, 10, 4, 10));
             getChildren().addAll(dot, gap(10), nameLabel, gap(12), scoreLabel, Ui.hspacer(),

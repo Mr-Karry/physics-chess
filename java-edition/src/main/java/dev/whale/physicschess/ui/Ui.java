@@ -26,8 +26,20 @@ final class Ui {
     private Ui() {
     }
 
+    /**
+     * 普通 Label 默认带 "label" 样式类，会被 Modena 的 `.label { -fx-text-fill: -fx-text-background-color }`
+     * 规则覆盖掉代码里 setTextFill 的颜色（首页的 ScrollPane 设了 -fx-background: transparent，
+     * 这个 ladder 颜色就算成了白色，浅色主题下文字直接看不见）。
+     * 换成自己的样式类，颜色完全由 Tokens 决定。
+     */
+    static Label plain(Label l) {
+        l.getStyleClass().remove("label");
+        l.getStyleClass().add("pc-label");
+        return l;
+    }
+
     static Label label(String text, double size, FontWeight weight, Color color) {
-        Label l = new Label(text);
+        Label l = plain(new Label(text));
         l.setFont(Font.font(null, weight, size));
         l.setTextFill(color);
         return l;
