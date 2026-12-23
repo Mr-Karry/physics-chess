@@ -151,6 +151,19 @@ bash desktop/package.sh   # 打包：jlink 精简 JRE + jar + 启动脚本 → d
 
 > 操作与手机一致：按住自己的子朝目标方向拖、松手甩出；`Esc` / 暂停按钮可以认输或退出对局。
 
+## Java 桌面版（期末作业）
+
+`java-edition/` 是用**纯 Java 17 + Swing + Java2D** 另外重写的 PC 客户端（零第三方依赖）：核心物理、AI、
+局域网联机（TCP 47800 谁出手谁权威）、**UDP 广播自动发现**（47801）、**中文 / English 双语**、
+浅色 / 深色 / 跟随系统主题、可暂停/认输/重赛。规则与协议和 Android 版一致，可以跨端联机。
+
+```bat
+java-edition\dist\run.bat        rem 双击即玩：自带 jlink 精简运行时，不需要装 JDK
+```
+
+详细说明见 [java-edition/README.md](java-edition/README.md)，期末报告见
+[java-edition/docs/REPORT.md](java-edition/docs/REPORT.md)。
+
 ## 版本记录
 
 | 版本 | 内容 |

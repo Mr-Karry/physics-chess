@@ -32,3 +32,7 @@ Thumbs.db
 
 # 桌面版打包产物（jlink 出来的 jre 太大，不进仓库）
 desktop/dist/
+
+# Java edition：编译输出与裁剪运行时（运行时在发布 zip 里）
+java-edition/out/
+java-edition/dist/runtime/
