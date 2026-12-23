@@ -69,6 +69,10 @@ public final class HomeView extends StackPane {
     private final Label descLabel;
     private final List<Card> cards = new ArrayList<>();
     private final VBox bottom = new VBox();
+    private final HBox header;
+    private final VBox modeCards;
+    private boolean laidOut;
+    private boolean wideLayout;
     private LanPanel lanPanel;
     private boolean lanPanelBuilt;
     private boolean disposed;
@@ -93,11 +97,6 @@ public final class HomeView extends StackPane {
         this.prefs = prefs;
         Tokens t = Tokens.active;
         setStyle("-fx-background-color: " + Tokens.web(t.background) + ";");
-
-        // ---------- 可滚动的上半部分
-        VBox body = new VBox();
-        body.setPadding(new Insets(20, 20, 8, 20));
-        body.setFillWidth(true);
 
         // ---------- 页眉
         Label brand = Ui.label("弹棋", 45, FontWeight.BOLD, t.onSurface);
@@ -128,7 +127,7 @@ public final class HomeView extends StackPane {
         halo.setMinSize(94, 94);
         halo.setMaxSize(94, 94);
 
-        HBox header = new HBox(10, brandBox, langBtn, halo);
+        header = new HBox(10, brandBox, langBtn, halo);
         header.setAlignment(Pos.CENTER_LEFT);
 
         // ---------- 通用说明（联机模式下收起）
@@ -138,7 +137,7 @@ public final class HomeView extends StackPane {
         VBox.setMargin(descLabel, new Insets(14, 0, 16, 0));
 
         // ---------- 三张模式卡
-        VBox modeCards = new VBox(10);
+        modeCards = new VBox(10);
         Card ai = newCard(GameMode.VS_ANDROID, "人机对战", "AI 会挑最强的子去撞你的王", "♚", Side.BOTTOM);
         Card human = newCard(GameMode.VS_HUMAN, "双人对战", "同一台电脑轮流甩子", "♞", Side.TOP);
         Card lan = newCard(GameMode.LAN, "局域网对战", "同一 Wi-Fi，两台设备各执一方", "♜", Side.BOTTOM);
@@ -148,12 +147,94 @@ public final class HomeView extends StackPane {
         }
 
         options.setFillWidth(true);
-        VBox.setMargin(options, new Insets(16, 0, 0, 0));
 
-        body.getChildren().addAll(header, descLabel, modeCards, options);
+        bottom.setAlignment(Pos.CENTER);
+        bottom.setFillWidth(true);
 
-        // ---------- 滚动容器
-        ScrollPane scroll = new ScrollPane(body);
+        refreshSelection();
+        rebuildOptions();
+        rebuildBottom();
+
+        widthProperty().addListener((o, a, b) -> checkOrientation());
+        heightProperty().addListener((o, a, b) -> checkOrientation());
+
+        if (prefs.mode == GameMode.LAN) {
+            enterLan();
+        }
+    }
+
+    // ------------------------------------------------------------ 横屏 / 竖屏布局
+
+    private void checkOrientation() {
+        if (getWidth() <= 0 || getHeight() <= 0) {
+            return;
+        }
+        boolean wide = getWidth() > getHeight();
+        if (!laidOut || wide != wideLayout) {
+            rebuildLayout(wide);
+        }
+    }
+
+    /**
+     * 竖屏沿用 Android 的窄列（最大 560 居中，可滚动）；
+     * 横屏（桌面默认窗口）改成左右两栏：左列标题+模式卡，右列选项+「开始对局」，一屏放得下。
+     */
+    private void rebuildLayout(boolean wide) {
+        laidOut = true;
+        wideLayout = wide;
+        getChildren().clear();
+        if (wide) {
+            VBox left = new VBox();
+            left.setFillWidth(true);
+            left.setMinWidth(0);
+            left.setPrefWidth(430);
+            left.setMaxWidth(430);
+            left.getChildren().addAll(header, descLabel, modeCards);
+
+            VBox right = new VBox();
+            right.setFillWidth(true);
+            right.setMinWidth(0);
+            right.setPrefWidth(430);
+            right.setMaxWidth(430);
+            right.setPadding(new Insets(18, 20, 14, 20));
+            Ui.rounded(right, Tokens.active.containerLow, 28, Tokens.alpha(Tokens.active.outlineVariant, 0.8), 1);
+            VBox.setMargin(options, new Insets(0, 0, 0, 0));
+            bottom.setPadding(new Insets(6, 0, 0, 0));
+            Region spacer = new Region();
+            VBox.setVgrow(spacer, Priority.ALWAYS);
+            right.getChildren().addAll(options, spacer, bottom);
+
+            HBox cols = new HBox(36, left, right);
+            cols.setAlignment(Pos.CENTER);
+            cols.setPadding(new Insets(22, 28, 20, 28));
+            cols.setMaxWidth(980);
+            HBox.setHgrow(left, Priority.ALWAYS);
+            HBox.setHgrow(right, Priority.ALWAYS);
+
+            StackPane holder = new StackPane(cols);
+            getChildren().add(transparentScroll(holder));
+        } else {
+            VBox body = new VBox();
+            body.setPadding(new Insets(20, 20, 8, 20));
+            body.setFillWidth(true);
+            VBox.setMargin(options, new Insets(16, 0, 0, 0));
+            bottom.setPadding(new Insets(6, 20, 12, 20));
+            body.getChildren().addAll(header, descLabel, modeCards, options);
+
+            ScrollPane scroll = transparentScroll(body);
+            VBox.setVgrow(scroll, Priority.ALWAYS);
+            scroll.setMinHeight(120);
+
+            VBox column = new VBox(scroll, bottom);
+            column.setMaxWidth(MAX_WIDTH);
+            column.setPrefWidth(MAX_WIDTH);
+            column.setFillWidth(true);
+            getChildren().add(column);
+        }
+    }
+
+    private static ScrollPane transparentScroll(Node content) {
+        ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
@@ -163,27 +244,7 @@ public final class HomeView extends StackPane {
                 + ".home-scroll { -fx-background: transparent; -fx-padding: 0; -fx-border-color: transparent; }";
         scroll.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(css.getBytes(StandardCharsets.UTF_8)));
         scroll.getStyleClass().add("home-scroll");
-        VBox.setVgrow(scroll, Priority.ALWAYS);
-        scroll.setMinHeight(120);
-
-        // ---------- 固定底栏
-        bottom.setPadding(new Insets(6, 20, 12, 20));
-        bottom.setAlignment(Pos.CENTER);
-        bottom.setFillWidth(true);
-
-        VBox column = new VBox(scroll, bottom);
-        column.setMaxWidth(MAX_WIDTH);
-        column.setPrefWidth(MAX_WIDTH);
-        column.setFillWidth(true);
-        getChildren().add(column);
-
-        refreshSelection();
-        rebuildOptions();
-        rebuildBottom();
-
-        if (prefs.mode == GameMode.LAN) {
-            enterLan();
-        }
+        return scroll;
     }
 
     // ------------------------------------------------------------ 公共生命周期

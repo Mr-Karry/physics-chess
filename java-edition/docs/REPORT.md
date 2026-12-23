@@ -123,7 +123,8 @@
 - 界面层使用 JavaFX 21 与 Glavo/m3fx（Material 3 Expressive 组件库），配色由 MonetFX 的 `ColorScheme` 生成。`AppFrame.applyTheme()` 调用 `M3Theme.fromColorScheme(...)`，`M3ThemeManager.install(scene, theme)` 应用到整个场景；深浅由 `prefs.theme` 决定：「跟随系统」在 Windows 上读注册表 `HKCU\…\Themes\Personalize\AppsUseLightTheme`（为 0 → 深色，拿不到按浅色），其他系统按浅色。
 - `Tokens` 不再是硬编码颜色表，而是由 `M3Theme.colorScheme()` 派生：`background = surface`，其余 `containerLow / containerLowest / containerHigh / onSurface / onSurfaceVariant / primary / onPrimary / primaryContainer / onPrimaryContainer / secondary / …` 直接取自 `ColorScheme`。棋子配色 `pieceFace / pieceInk / pieceRim` 由 primary（下方）与 tertiary（上方）派生，棋盘色 `board / boardEdge / grid / wall / aim / aimSoft / selection` 与 Android `Theme.kt` 的 `boardColors` 一致（深色时盘面对主色做混合）。
 - 组件都来自 m3fx：`M3Button`（FILLED / TONAL / OUTLINED / TEXT 变体）、`M3IconButton`、`M3FilterChip`、`M3Text`（按 typography role 定字号字重）、`M3TextField` + `M3TextInputLayout`、`M3Card`、`M3Dialog`（经 `M3OverlayPane.showDialog`，支持 headline / supporting text / 多个动作按钮 / `onHidden` 读取 `getAction()`）、`M3SVGIcon`（Material 图标路径）、`M3ScrollPane`。图标全部在 `Icons.java` 里以 SVG path 数据给出（播放、暂停、返回、刷新、Wi-Fi、地球、皇冠、机器人、双人、联网…），不依赖图片文件。
-- 布局按 Android 版：首页最大宽度 560 居中纵向滚动——顶部品牌（皇冠徽章 + 弹棋 / Physics Chess + 语言按钮）→ 三张模式卡 → 说明 → 选项面板（各 `M3FilterChip` 互斥选一组）→ 底部「开始对局」主按钮。对局页顶部两张比分区（当前行动方高亮）、中央 1:1 方形棋盘、底部 `TurnBanner` 回合徽章与 `PanBar` 横滑条（±3.5/8 屏宽）。
+- 布局按 Android 版并适配桌面窗口：首页在宽 > 高时切成两栏（左：品牌 + 说明 + 三张模式卡；右：选项面板 + 底部「开始对局」主按钮），窄高窗口仍为 560 宽单列滚动。对局页横屏两栏（左：`PanBar` 横滑条 + 1:1 棋盘；右：双方比分区 + `TurnBanner` + 暂停），竖屏单列。
+- 同屏双人模式轮到上方玩家时棋盘整体 180° 旋转（坐标与双方颜色对调），双方比分条、横滑条同步对调；联机模式只有执上方时才翻转。横滑条平移时底板与棋子使用同一平移量。
 - 棋盘绘制：`BoardView` 以画布宽度的 5.5% 为四周留白，圆角底板 + 贯穿格线 + 悬崖描边 + 扁圆棋子（盘面 / 描边 / 字形）+ 脉动选中环 + 虚线瞄准 + 力度弧 + 坠落与涟漪；棋盘翻转只在联机执上方时发生（翻坐标不翻画布）。
 
 ### 4.6 偏好与打包

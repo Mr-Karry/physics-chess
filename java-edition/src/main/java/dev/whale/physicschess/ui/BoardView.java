@@ -325,14 +325,12 @@ public final class BoardView extends Region {
         }
         Tokens t = Tokens.active;
         double side = boardSide();
-        double ox = originX();
+        // 平移只在这一处生效：底板用 ox（含 pan），棋子走 toScreen（也含 pan）。
+        double ox = originX() + panPx();
         double oy = originY();
         double c = cell();
         double radius = Math.min(26, c * 0.62);
         long now = System.currentTimeMillis();
-
-        g.save();
-        g.translate(panPx(), 0);
 
         // ---- 棋盘底板：圆角矩形 + 细边
         g.setFill(t.board);
@@ -404,8 +402,6 @@ public final class BoardView extends Region {
             Point2D end = toScreen(dragX, dragY);
             drawAim(g, t, c, start.getX(), start.getY(), end.getX(), end.getY());
         }
-
-        g.restore();
     }
 
     /** Android drawAim：secondary→半透明虚线 3px + 实心箭头 + 起点小圆点。 */

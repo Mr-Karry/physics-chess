@@ -85,6 +85,8 @@ public final class GameView extends StackPane {
     private ScoreCard topCard;
     private HumanBar humanTop;
     private HumanBar humanBottom;
+    private PanBar farPanBar;
+    private PanBar nearPanBar;
     private TurnBanner turnBanner;
     private HBox fallenStrip;
     private Label hintLabel;
@@ -140,7 +142,8 @@ public final class GameView extends StackPane {
             }
         });
         board.setControlSide(controlSide);
-        board.setFlipped(match.isLan() && match.mySide() == Side.TOP);
+        // 同屏双人：轮到的玩家永远坐屏幕下方（轮到上方时把棋盘转 180°）。
+        board.setFlipped(humanMode ? lastActive == Side.TOP : (match.isLan() && match.mySide() == Side.TOP));
         board.setSwapped(!match.bottomMovesFirst());
         board.widthProperty().addListener((o, a, b) -> boardWidthPx = b.doubleValue());
         pan.addListener((o, a, b) -> {
@@ -238,6 +241,8 @@ public final class GameView extends StackPane {
         topCard = null;
         humanTop = null;
         humanBottom = null;
+        farPanBar = null;
+        nearPanBar = null;
         turnBanner = null;
         fallenStrip = null;
         fallenKey = null;
@@ -246,6 +251,9 @@ public final class GameView extends StackPane {
         content.getChildren().add(ls ? buildLandscape() : buildPortrait());
         pan.set(pan.get());
         board.redraw();
+        if (humanMode) {
+            applyHumanTurn();
+        }
         if (engine.isOver()) {
             updateHud();
         }
@@ -258,7 +266,7 @@ public final class GameView extends StackPane {
         col.setPadding(new Insets(0, 16, 0, 16));
 
         if (humanMode) {
-            humanTop = new HumanBar(Side.TOP, true, false);
+            humanTop = new HumanBar(Side.TOP, false);
             col.getChildren().add(humanTop);
         } else {
             col.getChildren().add(buildScoreHeader(false));
@@ -270,14 +278,17 @@ public final class GameView extends StackPane {
         col.getChildren().add(topSpace);
 
         if (humanMode) {
-            addPanBar(col, t.paint(Side.TOP));
+            farPanBar = addPanBar(col, t.paint(Side.TOP));
             col.getChildren().add(space(8));
         }
 
         col.getChildren().add(new BoardSlot());
 
         col.getChildren().add(space(8));
-        addPanBar(col, t.paint(Side.BOTTOM));
+        PanBar bottomPan = addPanBar(col, t.paint(Side.BOTTOM));
+        if (humanMode) {
+            nearPanBar = bottomPan;
+        }
 
         Region midSpace = new Region();
         VBox.setVgrow(midSpace, Priority.ALWAYS);
@@ -285,7 +296,7 @@ public final class GameView extends StackPane {
         col.getChildren().add(midSpace);
 
         if (humanMode) {
-            humanBottom = new HumanBar(Side.BOTTOM, false, true);
+            humanBottom = new HumanBar(Side.BOTTOM, true);
             col.getChildren().add(humanBottom);
         } else {
             turnBanner = new TurnBanner();
@@ -329,20 +340,23 @@ public final class GameView extends StackPane {
         VBox left = new VBox(8);
         left.setAlignment(Pos.CENTER);
         if (humanMode) {
-            addPanBar(left, t.paint(Side.TOP));
+            farPanBar = addPanBar(left, t.paint(Side.TOP));
         }
         BoardSlot slot = new BoardSlot();
         VBox.setVgrow(slot, Priority.ALWAYS);
         left.getChildren().add(slot);
-        addPanBar(left, t.paint(Side.BOTTOM));
+        PanBar bottomPan = addPanBar(left, t.paint(Side.BOTTOM));
+        if (humanMode) {
+            nearPanBar = bottomPan;
+        }
         grid.add(left, 0, 0);
 
         VBox right = new VBox(0);
         right.setAlignment(Pos.CENTER);
         right.setFillWidth(true);
         if (humanMode) {
-            humanTop = new HumanBar(Side.TOP, true, false);
-            humanBottom = new HumanBar(Side.BOTTOM, false, true);
+            humanTop = new HumanBar(Side.TOP, false);
+            humanBottom = new HumanBar(Side.BOTTOM, true);
             right.getChildren().addAll(humanTop, space(10), humanBottom);
         } else {
             right.getChildren().add(buildScoreHeader(true));
@@ -362,10 +376,11 @@ public final class GameView extends StackPane {
         return grid;
     }
 
-    private void addPanBar(VBox box, Tokens.PiecePaint paint) {
+    private PanBar addPanBar(VBox box, Tokens.PiecePaint paint) {
         PanBar pb = new PanBar(paint);
         panBars.add(pb);
         box.getChildren().add(pb);
+        return pb;
     }
 
     private static Region space(double h) {
@@ -450,6 +465,9 @@ public final class GameView extends StackPane {
             if (turnBanner != null) {
                 turnBanner.pulse();
             }
+            if (humanMode) {
+                applyHumanTurn();
+            }
         }
 
         board.redraw();
@@ -460,6 +478,28 @@ public final class GameView extends StackPane {
             running = false;
             Platform.runLater(this::showResult);
         }
+    }
+
+    /**
+     * 同屏双人：正在出手的一方永远在屏幕下方。轮到上方（TOP）时把棋盘转 180°，
+     * 下方的信息条 / 横条换成出手方的配色，上方那条换给另一方。
+     */
+    private void applyHumanTurn() {
+        Side active = engine.activeSide();
+        board.setFlipped(active == Side.TOP);
+        if (humanBottom != null) {
+            humanBottom.setSide(active);
+        }
+        if (humanTop != null) {
+            humanTop.setSide(active.other());
+        }
+        if (nearPanBar != null) {
+            nearPanBar.setPaint(Tokens.active.paint(active));
+        }
+        if (farPanBar != null) {
+            farPanBar.setPaint(Tokens.active.paint(active.other()));
+        }
+        updateHud();
     }
 
     private void updateHud() {
@@ -1028,7 +1068,7 @@ public final class GameView extends StackPane {
 
     /** 棋盘下的横条：拖动它左右平移棋盘。 */
     private final class PanBar extends Region {
-        private final Tokens.PiecePaint paint;
+        private Tokens.PiecePaint paint;
         private final Canvas canvas = new Canvas();
         private double lastX;
 
@@ -1052,6 +1092,11 @@ public final class GameView extends StackPane {
                 lastX = e.getX();
                 addPanDelta(dx);
             });
+        }
+
+        void setPaint(Tokens.PiecePaint p) {
+            paint = p;
+            redraw();
         }
 
         @Override
@@ -1150,9 +1195,9 @@ public final class GameView extends StackPane {
         }
     }
 
-    /** 双人对战用的一侧信息条；上方那条整体旋转 180°。 */
+    /** 同屏双人一侧的信息条；{@link #side} 随回合换边（出手方永远在屏幕下方）。 */
     private final class HumanBar extends HBox {
-        private final Side side;
+        private Side side;
         private final Circle dot;
         private final Label nameLabel;
         private final Label scoreLabel;
@@ -1161,15 +1206,12 @@ public final class GameView extends StackPane {
         private final Label pill;
         private final M3Button pauseBtn;
 
-        HumanBar(Side side, boolean mirrored, boolean withPause) {
+        HumanBar(Side side, boolean withPause) {
             super(0);
             this.side = side;
             setAlignment(Pos.CENTER_LEFT);
             setPadding(new Insets(4, withPause ? 6 : 14, 4, 14));
             setMaxWidth(Double.MAX_VALUE);
-            if (mirrored) {
-                setRotate(180);
-            }
             Tokens t = Tokens.active;
             dot = new Circle(7);
             nameLabel = Ui.label(side.label(), 13, FontWeight.MEDIUM, t.onSurfaceVariant);
@@ -1204,6 +1246,15 @@ public final class GameView extends StackPane {
             r.setPrefWidth(w);
             r.setMaxWidth(w);
             return r;
+        }
+
+        void setSide(Side s) {
+            if (s == null || s == side) {
+                return;
+            }
+            side = s;
+            nameLabel.setText(s.label());
+            update();
         }
 
         void update() {
