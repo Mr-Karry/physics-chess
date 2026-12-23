@@ -47,9 +47,17 @@ public final class BoardView extends Region {
     private final Canvas canvas = new Canvas(560, 560);
     private final Callback cb;
 
+    /** 旋转过渡时长（毫秒）：轮到另一方时棋盘转 180° 的缓动动画。 */
+    private static final long FLIP_MS = 360;
+
     private GameEngine engine;
     private Side controlSide = Side.BOTTOM;
     private boolean flipped;
+    /** 旋转过渡：起始角、目标角（弧度）与开始时间。0 = 未翻转，π = 已翻转。 */
+    private double flipFrom;
+    private double flipTo;
+    private long flipStartMs;
+    private boolean flipAnimating;
     private boolean swapped;
     private boolean inputEnabled = true;
     private double panFraction;
@@ -98,9 +106,41 @@ public final class BoardView extends Region {
         if (this.flipped == flipped) {
             return;
         }
+        // 先记下当前画面角度（要在 flipped 改掉之前取），再缓动到目标角度；
+        // 同一局内来回切换时从半路接着转，不会跳变。
+        double from = currentFlipAngle();
         this.flipped = flipped;
         cancelDrag();
+        flipFrom = from;
+        flipTo = flipped ? Math.PI : 0.0;
+        flipStartMs = System.currentTimeMillis();
+        flipAnimating = Math.abs(flipTo - flipFrom) > 1e-4;
         draw();
+    }
+
+    /** 当前画面绕棋盘中心转过的角度（弧度）：在 flipFrom → flipTo 之间按缓动插值。 */
+    private double currentFlipAngle() {
+        double target = flipped ? Math.PI : 0.0;
+        if (!flipAnimating) {
+            return target;
+        }
+        double p = (System.currentTimeMillis() - flipStartMs) / (double) FLIP_MS;
+        if (p >= 1.0) {
+            flipAnimating = false;
+            return target;
+        }
+        if (p < 0) {
+            p = 0;
+        }
+        // easeInOutCubic：起步与收尾都柔和。
+        double e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+        return flipFrom + (flipTo - flipFrom) * e;
+    }
+
+    /** 旋转过渡是否仍在进行（顺便推进动画状态）。 */
+    private boolean rotatingNow() {
+        currentFlipAngle();
+        return flipAnimating;
     }
 
     public void setSwapped(boolean swapped) {
@@ -187,20 +227,53 @@ public final class BoardView extends Region {
         return panFraction * canvas.getWidth();
     }
 
+    /** 棋盘中心（不含平移）。旋转动画绕这里转。 */
+    private double centerX() {
+        return originX() + 4 * cell();
+    }
+
+    private double centerY() {
+        return originY() + 4 * cell();
+    }
+
+    /**
+     * 格坐标 → 屏幕坐标。未被翻转时就是平移后的普通映射；
+     * 旋转过渡期间绕棋盘中心转当前角度 θ（θ=π 时等价于 x→8−x、y→8−y）。
+     * 平移量在旋转之后叠加（屏幕空间里的横向位移），所以拖动横条时棋子与底板始终同步。
+     */
     private Point2D toScreen(double bx, double by) {
-        double x = flipped ? Rules.BOARD - bx : bx;
-        double y = flipped ? Rules.BOARD - by : by;
-        return new Point2D(originX() + x * cell() + panPx(), originY() + y * cell());
+        double lx = originX() + bx * cell();
+        double ly = originY() + by * cell();
+        double a = currentFlipAngle();
+        if (a != 0) {
+            double cx = centerX();
+            double cy = centerY();
+            double dx = lx - cx;
+            double dy = ly - cy;
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            lx = cx + dx * cos - dy * sin;
+            ly = cy + dx * sin + dy * cos;
+        }
+        return new Point2D(lx + panPx(), ly);
     }
 
     private double[] toBoard(double sx, double sy) {
-        double bx = (sx - panPx() - originX()) / cell();
-        double by = (sy - originY()) / cell();
-        if (flipped) {
-            bx = Rules.BOARD - bx;
-            by = Rules.BOARD - by;
+        double lx = sx - panPx();
+        double ly = sy;
+        double a = currentFlipAngle();
+        if (a != 0) {
+            double cx = centerX();
+            double cy = centerY();
+            double dx = lx - cx;
+            double dy = ly - cy;
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            // 逆旋转（角度取负）
+            lx = cx + dx * cos + dy * sin;
+            ly = cy - dx * sin + dy * cos;
         }
-        return new double[]{bx, by};
+        return new double[]{(lx - originX()) / cell(), (ly - originY()) / cell()};
     }
 
     private Side colorSide(Side side) {
@@ -212,6 +285,9 @@ public final class BoardView extends Region {
     private void onPress(MouseEvent e) {
         if (e.getButton() != MouseButton.PRIMARY || !inputEnabled) {
             return;
+        }
+        if (rotatingNow()) {
+            return; // 棋盘正在转，等落位再出手
         }
         GameEngine en = engine;
         if (en == null) {
@@ -295,7 +371,7 @@ public final class BoardView extends Region {
 
     private void updateCursor(double sx, double sy) {
         GameEngine en = engine;
-        if (en == null || dragPiece != null || en.isOver() || !inputEnabled) {
+        if (en == null || dragPiece != null || en.isOver() || !inputEnabled || rotatingNow()) {
             canvas.setCursor(Cursor.DEFAULT);
             return;
         }
@@ -332,6 +408,18 @@ public final class BoardView extends Region {
         double radius = Math.min(26, c * 0.62);
         long now = System.currentTimeMillis();
 
+        // ---- 旋转过渡：底板 / 格线 / 悬崖绕棋盘中心整体转过当前角度
+        double angle = currentFlipAngle();
+        boolean rotating = angle != 0;
+        if (rotating) {
+            g.save();
+            double rx = ox + 4 * c;
+            double ry = oy + 4 * c;
+            g.translate(rx, ry);
+            g.rotate(Math.toDegrees(angle));
+            g.translate(-rx, -ry);
+        }
+
         // ---- 棋盘底板：圆角矩形 + 细边
         g.setFill(t.board);
         g.fillRoundRect(ox, oy, side - 2 * pad(), side - 2 * pad(), radius * 2, radius * 2);
@@ -355,7 +443,11 @@ public final class BoardView extends Region {
         g.setLineJoin(StrokeLineJoin.ROUND);
         g.strokeRoundRect(ox + 1.5, oy + 1.5, side - 2 * pad() - 3, side - 2 * pad() - 3, radius * 2, radius * 2);
 
-        // ---- 坠落中的棋子
+        if (rotating) {
+            g.restore();
+        }
+
+        // ---- 坠落中的棋子（经 toScreen：位置随旋转角走，字形保持正立）
         for (FallFx f : e.falls()) {
             double p = (now - f.startTimeMs()) / (double) Rules.FALL_FX_MS;
             if (p < 0 || p >= 1) {
