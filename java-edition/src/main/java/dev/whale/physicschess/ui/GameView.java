@@ -3,6 +3,7 @@ package dev.whale.physicschess.ui;
 import dev.whale.physicschess.AppFrame;
 import dev.whale.physicschess.Match;
 import dev.whale.physicschess.Prefs;
+import dev.whale.physicschess.SoundFx;
 import dev.whale.physicschess.core.GameEngine;
 import dev.whale.physicschess.core.GameMode;
 import dev.whale.physicschess.core.Piece;
@@ -12,6 +13,7 @@ import dev.whale.physicschess.core.Side;
 import dev.whale.physicschess.core.WinCondition;
 import dev.whale.physicschess.i18n.I18n;
 import dev.whale.physicschess.net.LanEvent;
+import javafx.animation.Animation;
 import javafx.animation.AnimationTimer;
 import javafx.animation.Interpolator;
 import javafx.animation.KeyFrame;
@@ -110,8 +112,13 @@ public final class GameView extends StackPane {
     private String peerGone;
     private Side lastActive;
     private Timeline panAnim;
-    private PauseTransition resultDelay;
+    /** 结算前的等待：平局 0.7 秒；分出胜负时是播放两遍欢呼（间隔 1.6 秒）的时间线。 */
+    private Animation resultDelay;
     private double boardWidthPx;
+    /** 上一帧看到的 shotStamp：变了说明有人出手（玩家 / AI / 联机对手），响 whoosh。 */
+    private int lastShotStamp;
+    /** 本局的终局音效（decide + 欢呼）是否已经响起。 */
+    private boolean overSoundPlayed;
 
     public GameView(AppFrame app, Prefs prefs, Match match) {
         this.app = app;
@@ -124,6 +131,7 @@ public final class GameView extends StackPane {
                 ? match.mySide()
                 : (humanMode ? engine.activeSide() : Side.BOTTOM);
         this.lastActive = engine.activeSide();
+        this.lastShotStamp = engine.shotStamp();
 
         setStyle("-fx-background-color: " + Tokens.web(Tokens.active.background) + ";");
         content.setPickOnBounds(true);
@@ -444,6 +452,13 @@ public final class GameView extends StackPane {
             aiThink = 0f;
         }
 
+        // 甩子音效：谁出手都响（玩家在 BoardView 松开、AI 在 aiShoot、联机对手的 RemoteShot
+        // 都会递增 shotStamp，所以统一在这里按 stamp 的变化触发一次）。
+        if (engine.shotStamp() != lastShotStamp) {
+            lastShotStamp = engine.shotStamp();
+            SoundFx.shot(engine.lastShotBy() == Side.TOP);
+        }
+
         if (match.isLan() && myShotSeq > sentSeq && (engine.isSettled() || engine.isOver())) {
             match.lan().sendState(engine.exportState());
             sentSeq = myShotSeq;
@@ -762,6 +777,9 @@ public final class GameView extends StackPane {
             return;
         }
         dialog = null;
+        if (resultDelay != null) {
+            resultDelay.stop();
+        }
         if (engine.isOver() || shownResult) {
             engine.reset();
         } else {
@@ -771,9 +789,11 @@ public final class GameView extends StackPane {
         sentSeq = 0;
         awaitingSync = false;
         shownResult = false;
+        overSoundPlayed = false;
         hintMessage = null;
         peerGone = null;
         aiThink = 0f;
+        lastShotStamp = engine.shotStamp();
         lastActive = engine.activeSide();
         board.cancelDrag();
         board.redraw();
@@ -901,12 +921,35 @@ public final class GameView extends StackPane {
         if (resultDelay != null) {
             resultDelay.stop();
         }
-        resultDelay = new PauseTransition(Duration.millis(700));
-        resultDelay.setOnFinished(e -> {
-            if (!disposed) {
-                showResultDialog();
-            }
-        });
+        boolean playEndSound = !overSoundPlayed;
+        overSoundPlayed = true;
+        if (playEndSound) {
+            // 与 Android 版一致：先响「决出胜负」，再起欢呼（平局只欢呼一声）
+            SoundFx.decide();
+            SoundFx.cheer();
+        }
+        if (engine.isDraw()) {
+            PauseTransition d = new PauseTransition(Duration.millis(700));
+            d.setOnFinished(e -> {
+                if (!disposed) {
+                    showResultDialog();
+                }
+            });
+            resultDelay = d;
+        } else {
+            // 分出胜负：欢呼两声（间隔 1.6 秒），放完再弹结算
+            resultDelay = new Timeline(
+                    new KeyFrame(Duration.millis(1600), e -> {
+                        if (!disposed) {
+                            SoundFx.cheer();
+                        }
+                    }),
+                    new KeyFrame(Duration.millis(3200), e -> {
+                        if (!disposed) {
+                            showResultDialog();
+                        }
+                    }));
+        }
         resultDelay.play();
     }
 
@@ -1009,14 +1052,19 @@ public final class GameView extends StackPane {
         if (match.isLan()) {
             match.lan().sendRematch();
         }
+        if (resultDelay != null) {
+            resultDelay.stop();
+        }
         engine.reset();
         myShotSeq = 0;
         sentSeq = 0;
         awaitingSync = false;
         shownResult = false;
+        overSoundPlayed = false;
         hintMessage = null;
         peerGone = null;
         aiThink = 0f;
+        lastShotStamp = engine.shotStamp();
         lastActive = engine.activeSide();
         board.cancelDrag();
         stampLayer.getChildren().clear();

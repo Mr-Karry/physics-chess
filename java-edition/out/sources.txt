@@ -3,6 +3,7 @@ D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\Layout
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\Main.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\Match.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\Prefs.java
+D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\SoundFx.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\core\Difficulty.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\core\FallFx.java
 D:\whaletest\crazychess\java-edition\src\main\java\dev\whale\physicschess\core\GameEngine.java

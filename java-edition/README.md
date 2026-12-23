@@ -16,6 +16,7 @@
 - **外观跟随系统深浅色**：`M3Theme.fromColorScheme(...)` 由 m3fx / MonetFX 生成 Material 3 整套色板；「跟随系统」在 Windows 上读注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`。
 - **m3fx 官方控件**：`M3Button`（Filled / Tonal / Outlined / Text）、`M3IconButton`、`M3FilterChip`、`M3Text`、`M3TextField` + `M3TextInputLayout`、`M3Card`、`M3Dialog`（经 `M3OverlayPane`）、`M3SVGIcon`、`M3ScrollPane` 等；不再有自绘的 Swing 组件。
 - **对局体验**：拖拽时棋子原地不动、只画瞄准环与力度；出手后棋子物理滑行、碰撞；出局有翻落动效；停不稳会自动判停；AI 有思考延迟；可暂停、认输、再来一局；比分板实时显示双方存活子力点数。
+- **音效（与 Android 版同一套素材与触发点）**：出手 `whoosh`（下方 / 上方略变调）、判定胜负 `plum4`、结算欢呼 `crowd`。用 JDK 自带的 Java Sound（`javax.sound.sampled.Clip`）播放内嵌在 jar 里的 WAV，不需要额外安装或联网；机器没有可用音频设备时自动静默，不影响对局。
 - **偏好持久化**：模式 / 难度 / 胜负条件 / 先后手 / 语言 / 昵称，存到 `%APPDATA%\PhysicsChess\prefs.properties`。
 
 ## 运行
@@ -31,7 +32,7 @@ dist\run.bat
 | 文件 | 说明 |
 | --- | --- |
 | `run.bat` | 启动脚本：优先用 `runtime\bin\javaw.exe`（已 jlink 进 JavaFX / m3fx 模块），没有就退回 PATH 里的 `javaw` + `lib\` |
-| `physics-chess-java.jar` | 可执行 jar（约 135 KB，只含本项目的类） |
+| `physics-chess-java.jar` | 可执行 jar（约 488 KB：本项目的类 + `sounds/` 下 3 个 WAV 音效，约 406 KB） |
 | `lib\` | JavaFX 21（base / graphics / controls）、m3fx（1e49bb5）、MonetFX 0.4.0、JetBrains annotations 26.1.0 的 jar |
 | `runtime\` | `jlink` 裁出来的 Windows x64 精简运行时（约 52 MB，含 `java.base`、`java.desktop`、`java.logging`、JavaFX 与 m3fx / MonetFX 模块） |
 
@@ -67,6 +68,7 @@ java-edition/
 │  ├─ AppFrame.java              主窗口（Stage/Scene）+ 页面切换 + 主题与语言
 │  ├─ Match.java                 一局对局的参数（模式、难度、胜负条件、先后手）
 │  ├─ Prefs.java                 偏好读写（Properties）
+│  ├─ SoundFx.java               音效：用 javax.sound.sampled.Clip 播放内嵌 WAV（whoosh / plum4 / crowd）
 │  ├─ LayoutDump.java            调试用：把当前页面控件矩形打到 out/layout.txt
 │  ├─ core/                      纯 Java 游戏核心，不依赖 UI 框架
 │  │  ├─ GameEngine.java         物理 + 回合 + 计分 + 胜负 + AI 出手
@@ -88,6 +90,7 @@ java-edition/
 │     ├─ Tokens.java             由 M3Theme 色板派生的应用色 / 棋子配色（对齐 Android Theme.kt）
 │     ├─ Icons.java              矢量图标（M3SVGIcon，Material 路径）
 │     └─ Ui.java                 通用小工具（标签样式、M3Button 构造等）
+├─ src/main/resources/sounds/    whoosh.wav / plum4.wav / crowd.wav（与 Android res/raw 同一套音效，转成 PCM WAV）
 └─ src/test/java/dev/whale/physicschess/
    ├─ core/EngineSmokeTest.java  引擎自测（19 项）
    └─ net/LanDiscoveryTest.java  UDP 自动发现自测（14 项）
@@ -120,6 +123,8 @@ javac -encoding UTF-8 -d out\classes --module-path lib ^
       --add-modules javafx.controls,javafx.graphics,org.glavo.m3fx,org.glavo.monetfx ^
       "@out\sources.txt"
 
+xcopy /Y /I src\main\resources\sounds\*.wav out\classes\sounds\
+
 jar --create --file dist\physics-chess-java.jar ^
     --main-class dev.whale.physicschess.Main -C out\classes .
 
@@ -146,6 +151,7 @@ java -cp "out\classes;out\test-classes" dev.whale.physicschess.net.LanDiscoveryT
 
 - `EngineSmokeTest`（19 项）：开局 32 子、先手、出手与换手、过短不出手、未停稳不能再出手、物理 112 步停稳、`exportState` → `applyState` 往返一致、坏串被拒。
 - `LanDiscoveryTest`（14 项）：同机广告 → 发现，房间名 / 规则 / 端口一致，`onChange` 回调，停广告后 TTL 过期消失，重启后能再次被发现。
+- 音效（2026-12-23）：用 4 个 `Clip`（下方/上方出手 ×2 变调、判胜、欢呼）实测打开 / 重播 / 释放；应用内实测日志 `[trace] sound whoosh-bottom` → AI `whoosh-top`，终局 `decide` + `cheer` ×2（第二次在 1.6 秒后，对应结算弹窗前的两段欢呼）。
 
 界面手工冒烟（本次实测）：首页中/英切换、三张模式卡、难度/胜负 chip、进入人机对局、拖拽出手（`[trace] handleShot PAWN … ok=true`）→ AI 回击 → 回合交还玩家、暂停/继续、LAN 建房（UDP offer 被 Node 探针收到）、用 `work\node-guest.mjs` 以 TCP 客人身份加入 → hello 握手 → 客人 bye → 主机判定获胜并弹出 m3fx 结算对话框、返回菜单。
 
@@ -205,6 +211,7 @@ java -cp "out\classes;out\test-classes" dev.whale.physicschess.net.LanDiscoveryT
 - 自动发现只在同一局域网（广播域）内有效；UDP 47801 被防火墙拦时只能手动 IP。
 - **外观只跟随系统深浅色**：新 UI 不再提供首页的手动三态切换按钮（`AppFrame.cycleTheme()` 还留着，但界面没有入口）。
 - 昵称最多 10 个字符；输入框会截断/拒绝超长输入。
+- 音效没有单独的开关或音量滑杆（与 Android 版一致，跟随系统音量）；没有音频设备时静默。
 - 一局只有一方能连（房主只接受第 1 个客人）；客人退出后需重新建房。
 - 中文文字使用系统字体（Windows 上通常落到「微软雅黑」），没有内嵌字体文件。
 - 偏好文件保存在 `%APPDATA%\PhysicsChess\prefs.properties`；写不进去时静默忽略（本次在受限沙箱里测试时就写不进去）。

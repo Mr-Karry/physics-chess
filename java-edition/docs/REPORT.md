@@ -33,6 +33,7 @@
 | 外观 | 浅色、深色、跟随系统 | `Tokens` + `AppFrame.applyTheme()` |
 | 存档 | 记住语言 / 主题 / 模式 / 难度 / 昵称 | `Prefs` → `%APPDATA%\PhysicsChess\prefs.properties` |
 | 体验 | 暂停、认输、再来一局、结算 | `GameView` 底部 Sheet 与结算层 |
+| 音效 | 出手、判胜、结算欢呼与 Android 版一致 | `SoundFx`（Java Sound `Clip`，内嵌 WAV） |
 | 发布 | 无依赖、开箱即用 | 可执行 jar + jlink 运行时 + `run.bat` |
 
 ## 3. 系统设计
@@ -54,7 +55,7 @@
 │  LanDiscovery：LanAdvertiser（UDP 47801 应答）/ LanFinder（探测 + 列表）    │
 │  Json（手写解析与序列化）  LanMeta（房间元信息）                             │
 ├──────────────────────────────── 基础层 ────────────────────────────────────┤
-│  I18n（中英词典）  Prefs（偏好持久化）  Match（一局参数）                     │
+│  I18n（中英词典） Prefs（偏好持久化） Match（一局参数） SoundFx（音效）       │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -72,6 +73,7 @@
 | `LanSession` | 建立 TCP 连接、读写一行一个 JSON、按消息类型抛 `LanEvent` |
 | `LanDiscovery` | `LanAdvertiser`、`LanFinder`、`LanRoom`；广播地址计算、超时清理 |
 | `Tokens` / `Icons` / `Ui` | 由 `M3Theme` 色板派生的应用色与棋子配色；`M3SVGIcon` 矢量图标；m3fx 控件的小工具方法 |
+| `SoundFx` | 音效：`javax.sound.sampled.Clip` 播放 jar 内嵌的 `sounds/*.wav`（whoosh / plum4 / crowd）；`shot(byTop)` / `decide()` / `cheer()` / `dispose()`，无音频设备时静默 |
 
 ## 4. 详细设计
 
@@ -134,7 +136,7 @@
 - 依赖：`lib/` 下放 JavaFX 21 的 `javafx-base/graphics/controls-21-win.jar`、Glavo m3fx（本地构建的 `m3fx-1e49bb5.jar`）、`MonetFX-0.4.0.jar`、`annotations-26.1.0.jar`。模块名分别是 `org.glavo.m3fx`、`org.glavo.monetfx`。
 - 打包（见 README「从源码构建」的完整命令）：
   - `javac -encoding UTF-8 --module-path lib --add-modules … -d out\classes "@out\sources.txt"`；
-  - `jar --create --main-class dev.whale.physicschess.Main -C out\classes .` → 约 135 KB（只含本项目类）；
+  - 先把 `src\main\resources\sounds\*.wav` 复制到 `out\classes\sounds\`（`javac` 不会自动带资源），再 `jar --create --main-class dev.whale.physicschess.Main -C out\classes .` → 约 488 KB（本项目类 + 约 406 KB 的内嵌 WAV 音效）；
   - `jlink --module-path "<JDK>\jmods;lib" --add-modules java.base,java.desktop,java.logging,javafx.controls,javafx.graphics,org.glavo.m3fx,org.glavo.monetfx --strip-debug --no-header-files --no-man-pages --compress=2 --output dist\runtime` → 约 52 MB；
   - `run.bat` 优先用自带 `runtime\bin\javaw.exe`（带 `--add-modules javafx.controls,org.glavo.m3fx,org.glavo.monetfx`），否则退回 PATH 里的 `javaw` + `lib\`。
 
@@ -159,6 +161,7 @@
 - 暂停按钮打开 m3fx `M3Dialog`（延续游戏 / 认输 / 退出对局）；返回菜单后首页恢复。
 - 联机：用房主 UI 建房（TCP 47800 + UDP 47801），`work\node-guest.mjs` 作为客人连入并发送 hello；主机进入对局（客人昵称显示为对手名）；客人发 bye 后主机弹出 m3fx 结算对话框「你赢了」（该路径曾在 `showStamp` 的 `Interpolator.SPLINE` 处抛 IllegalArgumentException，已修），点「返回菜单」回到首页。
 - 早期（迁移前）回归也做过：暂停→继续、认输→结算、再来一局、浅色/深色切换。
+- 音效（2026-12-23）：`SoundFx` 用 `Clip` 播放 `javax.sound.sampled` 能打开的三个 WAV（whoosh 0.53 s、plum4 1.27 s、crowd 2.81 s），变速率实例（下方 1.05× / 上方 0.96×）都能 open 并 `isRunning()=true`，`dispose()` 正常；真机对局日志：拖子出手 `[trace] sound whoosh-bottom`，AI 回击 `[trace] sound whoosh-top`；一方获胜时 `[trace] sound decide` + `[trace] sound cheer`，1.6 秒后再 `[trace] sound cheer` 并弹结算框。与 Android `SoundFx.kt` 的素材、变调、触发点一致。
 
 ## 6. 遇到的问题与解决
 
@@ -177,6 +180,7 @@
 | 联机 | `LanSession.kt` TCP 47800 | 同协议 | `net/LanSession.java` 同协议、同端口 |
 | 自动发现 | UDP 47801 | 同 | `net/LanDiscovery.java`（probe → offer） |
 | 双语 | `I18n.kt` | 同 | `i18n/I18n.java` |
+| 音效 | SoundPool + `res/raw/*.ogg` | 无 | `SoundFx.java`：`javax.sound.sampled.Clip` + 内嵌 WAV（同一套素材与触发点） |
 | 备注 | — | `java-edition` 在本仓库根下 | 依赖 m3fx / MonetFX / JavaFX 21，jlink 运行时自带模块、`dist\run.bat` 双击即玩 |
 
 三者规则数值一致（棋盘 8、半径 0.44、停稳 0.35、拖拽上限 5.5、恢复系数 0.5、各棋子质量/分值/阻尼、AI 难度参数），所以理论上可以跨端联机。

@@ -58,6 +58,7 @@ public final class AppFrame extends Application {
         this.stage = stage;
         prefs.load();
         I18n.setLang(prefs.lang);
+        SoundFx.init();
 
         root.getStyleClass().add("pc-root");
         overlay.setMinWidth(0);
@@ -90,6 +91,7 @@ public final class AppFrame extends Application {
     public void stop() {
         disposeGame();
         disposeHome();
+        SoundFx.dispose();
     }
 
     public void savePrefs() {
