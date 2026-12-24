@@ -4,8 +4,6 @@
 - 技术栈：Java 17、JavaFX 21、Glavo m3fx（Material 3 Expressive 组件库）、MonetFX、`java.net`（TCP/UDP）、`Properties` 存档；游戏核心零第三方依赖
 - 交付物：`dist\physics-chess-java.jar`、`dist\run.bat`、`dist\runtime\`（jlink 精简运行时）
 
-![主页](img/java_home_auto.png)
-
 ## 1. 选题与目标
 
 《弹棋》是一个物理象棋游戏：8×8 棋盘上摆着国际象棋的 32 颗棋子，但走法不按棋谱——按住己方棋子朝目标方向拖动、松手把它甩出去，棋子是有质量、有阻尼的圆形刚体。棋子互相碰撞不会碎，**被撞出棋盘**才出局。
@@ -156,10 +154,10 @@
 ### 5.2 人工界面测试（在 1026×803 窗口、Windows 150% 缩放下进行）
 
 - 首页中文 / 英文渲染正常；点语言按钮后全界面立即切换（按钮显示 中 / EN）；模式卡切换（人机 / 双人 / 联机）后选项面板与开始按钮状态正确。
-- 联机面板：英文下按钮为 Create room / Refresh / Connect by IP / 输入框；创建房间进入「等待对手加入…」并出现「取消等待」；Node 探针（`work\discover-probe.mjs`）在 UDP 47801 收到房主 broadcast 的 offer，规则字段（`kk`、`bf`、房主昵称、端口）正确。
+- 联机面板：英文下按钮为 Create room / Refresh / Connect by IP / 输入框；创建房间进入「等待对手加入…」并出现「取消等待」；Node 写的 UDP 探针脚本在 UDP 47801 收到房主 broadcast 的 offer，规则字段（`kk`、`bf`、房主昵称、端口）正确。
 - 对局（英文人机）：开局 16 子对 16 子；拖底部中间的兵向上（旧坐标也验证了事件命中），日志 `[trace] press board=3.49,6.48 hit=PAWN@3.50,6.50 side=BOTTOM canAct=true settled=true` → `[trace] handleShot PAWN dx=-0.01 dy=-1.77 ok=true`；AI 随后出手（0.85 秒思考延迟），几秒后徽章从「对手正在瞄准…」回到「轮到你出手」。
 - 暂停按钮打开 m3fx `M3Dialog`（延续游戏 / 认输 / 退出对局）；返回菜单后首页恢复。
-- 联机：用房主 UI 建房（TCP 47800 + UDP 47801），`work\node-guest.mjs` 作为客人连入并发送 hello；主机进入对局（客人昵称显示为对手名）；客人发 bye 后主机弹出 m3fx 结算对话框「你赢了」（该路径曾在 `showStamp` 的 `Interpolator.SPLINE` 处抛 IllegalArgumentException，已修），点「返回菜单」回到首页。
+- 联机：用房主 UI 建房（TCP 47800 + UDP 47801），自写的 TCP 客人脚本连入并发送 hello；主机进入对局（客人昵称显示为对手名）；客人发 bye 后主机弹出 m3fx 结算对话框「你赢了」（该路径曾在 `showStamp` 的 `Interpolator.SPLINE` 处抛 IllegalArgumentException，已修），点「返回菜单」回到首页。
 - 早期（迁移前）回归也做过：暂停→继续、认输→结算、再来一局、浅色/深色切换。
 - 音效（2026-12-23）：`SoundFx` 用 `Clip` 播放 `javax.sound.sampled` 能打开的三个 WAV（whoosh 0.53 s、plum4 1.27 s、crowd 2.81 s），变速率实例（下方 1.05× / 上方 0.96×）都能 open 并 `isRunning()=true`，`dispose()` 正常；真机对局日志：拖子出手 `[trace] sound whoosh-bottom`，AI 回击 `[trace] sound whoosh-top`；一方获胜时 `[trace] sound decide` + `[trace] sound cheer`，1.6 秒后再 `[trace] sound cheer` 并弹结算框。与 Android `SoundFx.kt` 的素材、变调、触发点一致。
 

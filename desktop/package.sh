@@ -12,9 +12,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-JDK="${JDK:-C:/Users/Lenovo/AppData/Local/AndroidDev/jdk-17.0.20.1+1}"
+# 需 JDK 17+（含 javac / jar / jlink）：用环境变量 JDK 指定，否则取 JAVA_HOME。
+JDK="${JDK:-${JAVA_HOME:-}}"
+if [ -z "$JDK" ]; then echo "请设置 JDK 或 JAVA_HOME 指向 JDK 17+ 安装目录" >&2; exit 1; fi
 VER="1.4"
-M="${M:-D:/whaletest/.gradle-home/caches/modules-2/files-2.1}"
+# Kotlin 编译器取自 Gradle 模块缓存（先跑过 Android 构建，或用 M 指定缓存目录）。
+M="${M:-$HOME/.gradle/caches/modules-2/files-2.1}"
 STD="$M/org.jetbrains.kotlin/kotlin-stdlib/2.0.21/618b539767b4899b4660a83006e052b63f1db551/kotlin-stdlib-2.0.21.jar"
 CO="$M/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.7.3/2b09627576f0989a436a00a4a54b55fa5026fb86/kotlinx-coroutines-core-jvm-1.7.3.jar"
 

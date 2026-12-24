@@ -5,8 +5,6 @@
 
 玩法与 Android 版、Kotlin 桌面版完全一致：8×8 棋盘上全是圆形刚体棋子，按住自己的子朝目标方向拖、松手把它甩出去；棋子互相碰撞**不会碎**，被撞出棋盘才出局。先把对方的王撞出去（擒王）或吃光对方所有棋子（全歼）就赢。
 
-![主页（中文 · 跟随系统深色）](docs/img/java_home_auto.png)
-
 ## 这个版本有什么
 
 - **三种对局**：人机（轻松 / 标准 / 凶狠）、同屏双人（本地热座）、**局域网联机**。
@@ -48,19 +46,12 @@ java --module-path dist\lib ^
 
 > 运行时的 jar 来自 Glavo/m3fx 仓库本地构建的 `m3fx-1e49bb5.jar`，以及其发布依赖 `MonetFX-0.4.0.jar`、OpenJFX 21 的 `*-win.jar`、JetBrains annotations。`runtime\` 是 Windows x64 二进制，已在 `.gitignore` 里忽略；它包含在发布压缩包 `PhysicsChess-Java-edition.zip` 里。
 
-## 截图
-
-| | |
-| --- | --- |
-| ![英文联机大厅](docs/img/java_lan_en.png) 英文界面 · 联机面板（自动发现 + 手动 IP） | ![英文对局](docs/img/java_game_en.png) 对局中（人机） |
-
 ## 目录结构
 
 ```
 java-edition/
 ├─ dist/                         运行所需的产物（run.bat / jar / lib / runtime）
 ├─ docs/
-│  ├─ img/                       界面截图
 │  └─ REPORT.md                  期末报告：需求、设计、实现、测试、问题
 ├─ lib/                          编译期依赖（JavaFX 21 / m3fx / MonetFX）
 ├─ src/main/java/dev/whale/physicschess/
@@ -113,10 +104,11 @@ java-edition/
 
 ## 从源码构建
 
-需要 JDK 17+（本机用的是 `C:\Users\Lenovo\AppData\Local\AndroidDev\jdk-17.0.20.1+1`）与 `lib/` 下的依赖 jar。
+需要 JDK 17+（`javac` / `java` / `jar` / `jlink`）与 `lib/` 下的依赖 jar。
 
 ```bat
 cd crazychess\java-edition
+if not exist out mkdir out
 dir /s /b src\main\java\*.java > out\sources.txt
 
 javac -encoding UTF-8 -d out\classes --module-path lib ^
@@ -153,7 +145,7 @@ java -cp "out\classes;out\test-classes" dev.whale.physicschess.net.LanDiscoveryT
 - `LanDiscoveryTest`（14 项）：同机广告 → 发现，房间名 / 规则 / 端口一致，`onChange` 回调，停广告后 TTL 过期消失，重启后能再次被发现。
 - 音效（2026-12-23）：用 4 个 `Clip`（下方/上方出手 ×2 变调、判胜、欢呼）实测打开 / 重播 / 释放；应用内实测日志 `[trace] sound whoosh-bottom` → AI `whoosh-top`，终局 `decide` + `cheer` ×2（第二次在 1.6 秒后，对应结算弹窗前的两段欢呼）。
 
-界面手工冒烟（本次实测）：首页中/英切换、三张模式卡、难度/胜负 chip、进入人机对局、拖拽出手（`[trace] handleShot PAWN … ok=true`）→ AI 回击 → 回合交还玩家、暂停/继续、LAN 建房（UDP offer 被 Node 探针收到）、用 `work\node-guest.mjs` 以 TCP 客人身份加入 → hello 握手 → 客人 bye → 主机判定获胜并弹出 m3fx 结算对话框、返回菜单。
+界面手工冒烟（本次实测）：首页中/英切换、三张模式卡、难度/胜负 chip、进入人机对局、拖拽出手（`[trace] handleShot PAWN … ok=true`）→ AI 回击 → 回合交还玩家、暂停/继续、LAN 建房（UDP offer 被 Node 探针收到）、用自写的 TCP 客人脚本加入 → hello 握手 → 客人 bye → 主机判定获胜并弹出 m3fx 结算对话框、返回菜单。
 
 后续 UI 调整的实测（2026-12-23）：
 
