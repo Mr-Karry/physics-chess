@@ -51,8 +51,6 @@ java --module-path dist\lib ^
 ```
 java-edition/
 ├─ dist/                         运行所需的产物（run.bat / jar / lib / runtime）
-├─ docs/
-│  └─ REPORT.md                  期末报告：需求、设计、实现、测试、问题
 ├─ lib/                          编译期依赖（JavaFX 21 / m3fx / MonetFX）
 ├─ src/main/java/dev/whale/physicschess/
 │  ├─ Main.java                  入口（Application.launch(AppFrame.class)）
@@ -210,6 +208,5 @@ java -cp "out\classes;out\test-classes" dev.whale.physicschess.net.LanDiscoveryT
 
 ## 相关文档
 
-- 期末报告：[docs/REPORT.md](docs/REPORT.md)
 - 上游 Android / Kotlin 桌面版：[../README.md](../README.md)
 - m3fx：<https://github.com/Glavo/m3fx> · MonetFX：<https://github.com/Glavo/MonetFX>
